@@ -1,0 +1,81 @@
+"""Loading, saving and locating the GitPilot YAML configuration."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from pathlib import Path
+
+import yaml
+from pydantic import ValidationError
+
+from gitpilot.config.models import AppConfig
+
+CONFIG_ENV_VAR = "GITPILOT_CONFIG"
+LOCAL_CONFIG = Path("config") / "projects.yaml"
+USER_CONFIG = Path("~/.config/gitpilot/projects.yaml")
+
+
+class ConfigError(Exception):
+    """Raised when the configuration cannot be read, parsed or validated."""
+
+
+def default_config_path() -> Path:
+    """Resolve the config file location.
+
+    Order: ``$GITPILOT_CONFIG``, ``./config/projects.yaml`` if it exists,
+    otherwise ``~/.config/gitpilot/projects.yaml``.
+    """
+    env_value = os.environ.get(CONFIG_ENV_VAR)
+    if env_value:
+        return Path(env_value).expanduser().resolve()
+    local = (Path.cwd() / LOCAL_CONFIG).resolve()
+    if local.is_file():
+        return local
+    return USER_CONFIG.expanduser()
+
+
+def load_config(path: Path) -> AppConfig:
+    """Load and validate the config at ``path``.
+
+    A missing file yields an empty default configuration; an unreadable,
+    malformed or invalid file raises :class:`ConfigError`.
+    """
+    if not path.exists():
+        return AppConfig()
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ConfigError(f"cannot read {path}: {exc}") from exc
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"invalid YAML in {path}: {exc}") from exc
+
+    if raw is None:
+        return AppConfig()
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{path}: top-level value must be a mapping")
+
+    try:
+        return AppConfig.model_validate(raw)
+    except ValidationError as exc:
+        raise ConfigError(f"invalid configuration in {path}:\n{exc}") from exc
+
+
+def save_config(config: AppConfig, path: Path) -> None:
+    """Atomically write ``config`` to ``path`` (temp file + rename)."""
+    data = config.model_dump(mode="json", exclude_none=True)
+    text = yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(
+            dir=path.parent, prefix=f".{path.name}.", suffix=".tmp"
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(text)
+            os.replace(tmp_name, path)
+        except BaseException:
+            Path(tmp_name).unlink(missing_ok=True)
+            raise
+    except OSError as exc:
+        raise ConfigError(f"cannot write {path}: {exc}") from exc

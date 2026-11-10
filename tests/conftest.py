@@ -1,0 +1,33 @@
+"""Shared fixtures. Every repository lives under pytest's tmp_path."""
+
+from __future__ import annotations
+
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+RepoFactory = Callable[[str], Path]
+
+
+def run_git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+
+
+@pytest.fixture
+def make_repo(tmp_path: Path) -> RepoFactory:
+    """Create an isolated, empty Git repository and return its path."""
+
+    def _make(name: str) -> Path:
+        repo = tmp_path / "repos" / name
+        repo.mkdir(parents=True)
+        run_git(repo, "init", "-q")
+        return repo.resolve()
+
+    return _make
+
+
+@pytest.fixture
+def config_path(tmp_path: Path) -> Path:
+    return tmp_path / "cfg" / "projects.yaml"
