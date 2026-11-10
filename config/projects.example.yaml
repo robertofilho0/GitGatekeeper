@@ -1,0 +1,10 @@
+# Copy to projects.yaml, or just use `gitpilot add <path>`.
+inactivity_minutes: 10   # global default, overridable per project
+auto_push: false         # never push unless explicitly enabled
+projects: []
+# Example entry (paths must be absolute):
+#   - name: Nexus
+#     path: /home/you/Projects/backend/Nexus
+#     enabled: true
+#     inactivity_minutes: 5   # optional override
+#     auto_push: false        # optional override
