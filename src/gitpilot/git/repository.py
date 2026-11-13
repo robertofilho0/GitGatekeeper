@@ -13,12 +13,19 @@ class GitError(Exception):
     """Raised when the Git CLI is unavailable or a Git call times out."""
 
 
-def _run_git(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
-    # No shell, fixed argv, bounded runtime, never prompts for credentials.
+def run_git(
+    args: list[str], cwd: Path, input_text: str | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run ``git <args>`` in ``cwd`` and return the completed process.
+
+    No shell, fixed argv, bounded runtime, never prompts for credentials.
+    A non-zero exit status is returned, not raised; callers interpret it.
+    """
     try:
         return subprocess.run(
             ["git", *args],
             cwd=cwd,
+            input=input_text,
             capture_output=True,
             text=True,
             timeout=GIT_TIMEOUT_SECONDS,
@@ -46,7 +53,7 @@ def find_repository_root(path: Path) -> Path | None:
     """
     if not path.is_dir():
         return None
-    result = _run_git(["rev-parse", "--show-toplevel"], cwd=path)
+    result = run_git(["rev-parse", "--show-toplevel"], cwd=path)
     if result.returncode != 0:
         return None
     top_level = result.stdout.strip()
