@@ -9,6 +9,14 @@ Design notes
 * Raw events pass through cheap in-process filters, then are coalesced per
   project by a :class:`ChangeBuffer` (debounce). ``.gitignore`` is applied once
   per delivered batch via ``git check-ignore``, not once per event.
+* Only the root watch decides when top-level directories appear or vanish:
+  it sees them in order, from a single kernel queue. The recursive watches
+  also emit a "deleted" event for their own directory, which can arrive after
+  the directory was recreated and would wrongly drop the new watch.
+* Dropping a watch discards the events still queued for it, so when a
+  top-level directory disappears its removal is reported as one ``DELETED``
+  change of the directory itself. That signal comes from the root watch and
+  never depends on file events that may have been lost.
 * Observer threads only enqueue; a single worker thread attaches new
   directories and delivers batches, so a slow callback cannot stall event
   collection and one project can never block another.
@@ -42,6 +50,7 @@ from watchdog.observers.api import BaseObserver, ObservedWatch
 from gitpilot.core.buffer import ChangeBuffer, PendingBatch
 from gitpilot.core.events import (
     ChangeKind,
+    FileChange,
     ProjectActivity,
     drop_ignored,
     translate_file_event,
@@ -193,13 +202,18 @@ class RepositoryMonitor:
 
     # -- watch setup -----------------------------------------------------
     def _start_project(self, observer: BaseObserver, project: MonitoredProject) -> None:
-        handler = _Handler(lambda event, p=project: self._handle_event(p, event))
+        handler = _Handler(
+            lambda event, p=project: self._handle_event(p, event, from_root=False)
+        )
+        root_handler = _Handler(
+            lambda event, p=project: self._handle_event(p, event, from_root=True)
+        )
         state = _ProjectState(project, handler)
         try:
             if not project.repo.is_dir():
                 raise FileNotFoundError(f"directory not found: {project.repo}")
             state.root_watch = observer.schedule(
-                handler,
+                root_handler,
                 str(project.repo),
                 recursive=False,
                 event_filter=_WATCHED_EVENTS,
@@ -239,7 +253,9 @@ class RepositoryMonitor:
             return set()
 
     # -- observer thread -------------------------------------------------
-    def _handle_event(self, project: MonitoredProject, event: FileSystemEvent) -> None:
+    def _handle_event(
+        self, project: MonitoredProject, event: FileSystemEvent, *, from_root: bool
+    ) -> None:
         kind = _KINDS.get(event.event_type)
         if kind is None:
             return
@@ -249,7 +265,8 @@ class RepositoryMonitor:
             dest = self._relative(project, getattr(event, "dest_path", ""))
 
         if event.is_directory:
-            self._handle_directory(project, kind, src, dest)
+            if from_root:
+                self._handle_directory(project, kind, src, dest)
             return
         if src is None and dest is None:
             return
@@ -333,6 +350,9 @@ class RepositoryMonitor:
             watch = state.dir_watches.pop(top, None)
             if watch is not None:
                 observer.unschedule(watch)
+                # Unscheduling drops queued file events: report the directory.
+                with self._cond:
+                    self._buffer.add(name, FileChange(ChangeKind.DELETED, Path(top)))
             return
         self._attach(observer, state, top)
 

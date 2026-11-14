@@ -14,12 +14,17 @@ class GitError(Exception):
 
 
 def run_git(
-    args: list[str], cwd: Path, input_text: str | None = None
+    args: list[str],
+    cwd: Path,
+    input_text: str | None = None,
+    timeout: float = GIT_TIMEOUT_SECONDS,
 ) -> subprocess.CompletedProcess[str]:
     """Run ``git <args>`` in ``cwd`` and return the completed process.
 
     No shell, fixed argv, bounded runtime, never prompts for credentials.
     A non-zero exit status is returned, not raised; callers interpret it.
+    Output is decoded as UTF-8 with ``surrogateescape`` so file names that are
+    not valid UTF-8 (legal on Linux) survive a round trip instead of crashing.
     """
     try:
         return subprocess.run(
@@ -28,7 +33,9 @@ def run_git(
             input=input_text,
             capture_output=True,
             text=True,
-            timeout=GIT_TIMEOUT_SECONDS,
+            encoding="utf-8",
+            errors="surrogateescape",
+            timeout=timeout,
             check=False,
             env=_git_env(),
         )
@@ -41,6 +48,8 @@ def run_git(
 def _git_env() -> dict[str, str]:
     env = dict(os.environ)
     env["GIT_TERMINAL_PROMPT"] = "0"
+    # Read-only commands must not grab index.lock behind the user's back.
+    env["GIT_OPTIONAL_LOCKS"] = "0"
     env["LC_ALL"] = "C"
     return env
 

@@ -177,9 +177,8 @@ def test_recreated_top_level_directory_is_watched_again(
     running: RepositoryMonitor, collector: Collector, repo: Path
 ) -> None:
     shutil.rmtree(repo / "src")
-    assert wait_until(
-        lambda: ("deleted", "src/existing.py") in collector.changes("alpha")
-    )
+    # The directory itself is always reported; its files' events can be lost.
+    assert wait_until(lambda: ("deleted", "src") in collector.changes("alpha"))
     (repo / "src").mkdir()
     (repo / "src" / "again.py").write_text("x")
     assert wait_until(lambda: "src/again.py" in collector.paths("alpha"))
@@ -280,3 +279,40 @@ def test_slow_callback_does_not_lose_events(repo: Path, collector: Collector) ->
         assert wait_until(
             lambda: {"src/first.py", "src/second.py"} <= collector.paths("alpha")
         )
+
+
+def test_only_the_root_watch_manages_top_level_directories(
+    collector: Collector, repo: Path
+) -> None:
+    """Regression: a recursive watch also reports its own directory as deleted.
+
+    That duplicate can arrive after the directory was recreated and used to
+    drop the new watch. Only events from the root watch may add or drop watches.
+    """
+    from watchdog.events import DirDeletedEvent
+
+    monitor = make_monitor(collector, repo)
+    project = MonitoredProject(repo.name, repo)
+    event = DirDeletedEvent(str(repo / "src"))
+
+    monitor._handle_event(project, event, from_root=False)
+    assert monitor._requests == []
+
+    monitor._handle_event(project, event, from_root=True)
+    assert monitor._requests == [("detach", repo.name, Path("src"))]
+
+
+def test_removing_a_watched_directory_is_reported_by_itself(
+    running: RepositoryMonitor, repo: Path
+) -> None:
+    """Regression: unscheduling a watch drops its queued file events.
+
+    Deleting a whole top-level directory used to be silent whenever those
+    events lost the race; the directory's removal must count as activity.
+    """
+    running._apply_request("detach", "alpha", Path("src"))
+    with running._cond:
+        (batch,) = running._buffer.pop_all()
+    assert [(c.kind, c.path) for c in batch.changes] == [
+        (ChangeKind.DELETED, Path("src"))
+    ]
