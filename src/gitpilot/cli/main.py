@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import signal
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, NoReturn
 
@@ -12,8 +14,19 @@ from rich.table import Table
 
 from gitpilot import __version__
 from gitpilot.config import ConfigError, default_config_path
-from gitpilot.core import ProjectManager
-from gitpilot.git import GitError
+from gitpilot.core import ProjectManager, default_state_dir
+from gitpilot.core.instance import AlreadyRunningError, StopOutcome
+from gitpilot.core.instance import running_pid as _running_pid
+from gitpilot.core.instance import stop_running as _stop_running
+from gitpilot.core.service import (
+    GitPilotService,
+    ServiceError,
+    history_path,
+    read_status,
+)
+from gitpilot.git import GitError, analyze_repository
+from gitpilot.logging_setup import configure_logging, log_file_path, read_log_tail
+from gitpilot.storage import HistoryStore, StorageError
 
 app = typer.Typer(
     name="gitpilot",
@@ -35,6 +48,36 @@ ConfigOption = Annotated[
 ]
 
 
+StateDirOption = Annotated[
+    Path | None,
+    typer.Option(
+        "--state-dir",
+        envvar="GITPILOT_STATE_DIR",
+        help="Where GitPilot keeps its database, logs and locks "
+        "(default: ~/.local/state/gitpilot).",
+    ),
+]
+LimitOption = Annotated[
+    int, typer.Option("--limit", "-n", min=1, max=1000, help="Rows to show.")
+]
+ProjectOption = Annotated[
+    str | None, typer.Option("--project", "-p", help="Only this project.")
+]
+
+
+def _state(state_dir: Path | None) -> Path:
+    return state_dir.expanduser().resolve() if state_dir else default_state_dir()
+
+
+def _restart_note(state_dir: Path | None) -> None:
+    """The service reads the config once, so tell the user when it is running."""
+    if _running_pid(_state(state_dir)) is not None:
+        console.print(
+            "[yellow]GitPilot is running; restart it "
+            "(gitpilot stop, then gitpilot start) to apply this change.[/yellow]"
+        )
+
+
 def _manager(config: Path | None) -> ProjectManager:
     path = config.expanduser().resolve() if config else default_config_path()
     return ProjectManager(path)
@@ -49,12 +92,6 @@ def _fail(message: str) -> NoReturn:
 def version() -> None:
     """Display GitPilot version."""
     console.print(f"[bold green]GitPilot[/bold green] v{__version__}")
-
-
-@app.command()
-def status() -> None:
-    """Display agent status."""
-    console.print("[yellow]GitPilot is not monitoring projects yet.[/yellow]")
 
 
 @app.command()
@@ -96,6 +133,7 @@ def add(
         str | None, typer.Option("--name", "-n", help="Project name.")
     ] = None,
     config: ConfigOption = None,
+    state_dir: StateDirOption = None,
 ) -> None:
     """Register a Git repository for monitoring."""
     try:
@@ -105,12 +143,14 @@ def add(
     console.print(
         f"Added [bold]{escape(project.name)}[/bold] → {escape(str(project.path))}"
     )
+    _restart_note(state_dir)
 
 
 @app.command()
 def remove(
     name: Annotated[str, typer.Argument(help="Project name.")],
     config: ConfigOption = None,
+    state_dir: StateDirOption = None,
 ) -> None:
     """Unregister a project (the repository itself is never touched)."""
     try:
@@ -118,12 +158,14 @@ def remove(
     except (ConfigError, GitError) as exc:
         _fail(str(exc))
     console.print(f"Removed [bold]{escape(project.name)}[/bold] from GitPilot.")
+    _restart_note(state_dir)
 
 
 @app.command()
 def enable(
     name: Annotated[str, typer.Argument(help="Project name.")],
     config: ConfigOption = None,
+    state_dir: StateDirOption = None,
 ) -> None:
     """Enable monitoring for a project."""
     try:
@@ -131,12 +173,14 @@ def enable(
     except (ConfigError, GitError) as exc:
         _fail(str(exc))
     console.print(f"Enabled [bold]{escape(project.name)}[/bold].")
+    _restart_note(state_dir)
 
 
 @app.command()
 def disable(
     name: Annotated[str, typer.Argument(help="Project name.")],
     config: ConfigOption = None,
+    state_dir: StateDirOption = None,
 ) -> None:
     """Disable monitoring for a project."""
     try:
@@ -144,6 +188,239 @@ def disable(
     except (ConfigError, GitError) as exc:
         _fail(str(exc))
     console.print(f"Disabled [bold]{escape(project.name)}[/bold].")
+    _restart_note(state_dir)
+
+
+# -- service control ----------------------------------------------------------------
+
+
+def _build_service(config: Path | None, state: Path) -> GitPilotService:
+    """Separate function so tests can substitute a fast service."""
+    try:
+        loaded = _manager(config).load()
+        return GitPilotService(loaded, state_dir=state)
+    except (ConfigError, ServiceError) as exc:
+        _fail(str(exc))
+
+
+@app.command()
+def start(
+    config: ConfigOption = None,
+    state_dir: StateDirOption = None,
+    log_level: Annotated[
+        str, typer.Option("--log-level", help="DEBUG, INFO, WARNING or ERROR.")
+    ] = "INFO",
+) -> None:
+    """Run GitPilot in the foreground until Ctrl+C or `gitpilot stop`.
+
+    To keep it running in the background, use a supervisor such as systemd.
+    """
+    state = _state(state_dir)
+    try:
+        configure_logging(state, log_level, console=False)
+    except (ValueError, OSError) as exc:
+        _fail(str(exc))
+    service = _build_service(config, state)
+
+    def _handler(signum: int, _frame: object) -> None:
+        service.request_stop()
+
+    previous = {s: signal.signal(s, _handler) for s in (signal.SIGINT, signal.SIGTERM)}
+    console.print(
+        f"[bold green]GitPilot[/bold green] v{__version__} running "
+        f"(logs: {escape(str(log_file_path(state)))}). Ctrl+C to stop."
+    )
+    try:
+        service.run()
+    except AlreadyRunningError as exc:
+        _fail(str(exc))
+    except (ServiceError, OSError) as exc:
+        _fail(f"could not start: {exc}")
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+    console.print("GitPilot stopped.")
+
+
+@app.command()
+def stop(
+    state_dir: StateDirOption = None,
+    timeout: Annotated[
+        float, typer.Option("--timeout", min=1, help="Seconds to wait.")
+    ] = 30.0,
+) -> None:
+    """Ask a running GitPilot to stop (SIGTERM; never SIGKILL)."""
+    outcome, pid = _stop_running(_state(state_dir), timeout=timeout)
+    if outcome is StopOutcome.NOT_RUNNING:
+        console.print("GitPilot is not running.")
+    elif outcome is StopOutcome.STOPPED:
+        console.print(f"Stopped GitPilot (pid {pid}).")
+    elif outcome is StopOutcome.TIMEOUT:
+        _fail(
+            f"pid {pid} did not exit within {timeout:g}s; it may be finishing a "
+            "commit or push. Check again with `gitpilot status`."
+        )
+    elif outcome is StopOutcome.NO_PERMISSION:
+        _fail(f"not allowed to signal pid {pid}.")
+    else:
+        _fail(f"pid {pid} does not look like GitPilot; refusing to signal it.")
+
+
+def _fmt_seconds(value: object) -> str:
+    if not isinstance(value, int | float):
+        return "—"
+    seconds = int(value)
+    minutes, secs = divmod(seconds, 60)
+    return f"{minutes}m{secs:02d}s" if minutes else f"{secs}s"
+
+
+def _ago(stamp: str | None) -> str:
+    if not stamp:
+        return "—"
+    try:
+        then = datetime.fromisoformat(stamp)
+    except ValueError:
+        return stamp
+    if then.tzinfo is None:
+        then = then.replace(tzinfo=UTC)
+    seconds = (datetime.now(UTC) - then).total_seconds()
+    return f"{_fmt_seconds(max(seconds, 0))} ago" if seconds < 3600 else stamp[:16]
+
+
+def _open_store(state: Path) -> HistoryStore | None:
+    path = history_path(state)
+    if not path.exists():
+        return None
+    try:
+        return HistoryStore.open(path)
+    except StorageError as exc:
+        _fail(f"history database unavailable: {exc}")
+
+
+@app.command()
+def status(config: ConfigOption = None, state_dir: StateDirOption = None) -> None:
+    """Show whether GitPilot is running and what each project is doing."""
+    state = _state(state_dir)
+    pid = _running_pid(state)
+    live = read_status(state) if pid is not None else None
+    if pid is None:
+        console.print("[yellow]GitPilot is not running.[/yellow]")
+    else:
+        started = live.get("started_at") if live else None
+        console.print(
+            f"[green]GitPilot is running[/green] (pid {pid or '?'}"
+            f"{', since ' + str(started) if started else ''})."
+        )
+    try:
+        loaded = _manager(config).load()
+    except ConfigError as exc:
+        _fail(str(exc))
+
+    by_name = {}
+    if live and isinstance(live.get("projects"), list):
+        by_name = {p.get("name"): p for p in live["projects"] if isinstance(p, dict)}
+    store = _open_store(state)
+
+    table = Table(title="GitPilot status")
+    for column in ("Project", "State", "Idle", "Next cycle", "Pending", "Last commit"):
+        table.add_column(column)
+    table.add_column("Auto-push")
+    for project in loaded.projects:
+        info = by_name.get(project.name, {})
+        if not project.enabled:
+            state_text = "[yellow]disabled[/yellow]"
+        elif info.get("error"):
+            state_text = f"[red]error: {escape(str(info['error']))}[/red]"
+        elif info:
+            state_text = escape(str(info.get("state", "idle")))
+        else:
+            state_text = "—" if pid is None else "[yellow]not watched[/yellow]"
+        try:
+            pending = str(len(analyze_repository(project.path).files))
+        except GitError:
+            pending = "[red]unavailable[/red]"
+        last = store.last_commit(project.name) if store else None
+        table.add_row(
+            escape(project.name),
+            state_text,
+            _fmt_seconds(info.get("idle_seconds")),
+            _fmt_seconds(info.get("remaining_seconds")),
+            pending,
+            escape(f"{last.header} ({_ago(last.created_at)})") if last else "—",
+            "yes" if loaded.effective_auto_push(project) else "no",
+        )
+    console.print(table)
+
+
+@app.command()
+def history(
+    project: ProjectOption = None,
+    limit: LimitOption = 20,
+    files: Annotated[bool, typer.Option("--files", help="List changed files.")] = False,
+    state_dir: StateDirOption = None,
+) -> None:
+    """Show the commits GitPilot made."""
+    store = _open_store(_state(state_dir))
+    commits = store.recent_commits(project, limit) if store else []
+    if not commits:
+        console.print("No commits recorded yet.")
+        return
+    table = Table(title="GitPilot commits")
+    for column in ("When (UTC)", "Project", "Commit", "Message", "Pushed"):
+        table.add_column(column)
+    for item in commits:
+        message = escape(item.header)
+        if files:
+            message += "\n" + "\n".join(f"  {escape(f)}" for f in item.files)
+        table.add_row(
+            item.created_at[:19].replace("T", " "),
+            escape(item.project),
+            item.oid[:8],
+            message,
+            "[green]✓[/green]" if item.pushed else "—",
+        )
+    console.print(table)
+
+
+@app.command()
+def logs(
+    project: ProjectOption = None,
+    kind: Annotated[str | None, typer.Option("--kind", help="commit or push.")] = None,
+    limit: LimitOption = 30,
+    raw: Annotated[
+        bool, typer.Option("--raw", help="Tail the JSON log file instead.")
+    ] = False,
+    state_dir: StateDirOption = None,
+) -> None:
+    """Show recent cycle events (or, with --raw, the service log file)."""
+    state = _state(state_dir)
+    if raw:
+        lines = read_log_tail(log_file_path(state), limit)
+        if not lines:
+            console.print("No log file yet.")
+        for line in lines:
+            console.print(escape(line), soft_wrap=True, highlight=False)
+        return
+    if kind not in (None, "commit", "push"):
+        _fail("--kind must be 'commit' or 'push'")
+    store = _open_store(state)
+    events = store.recent_events(project, kind=kind, limit=limit) if store else []
+    if not events:
+        console.print("No events recorded yet.")
+        return
+    table = Table(title="GitPilot events")
+    for column in ("When (UTC)", "Project", "Kind", "Outcome", "Reason", "Detail"):
+        table.add_column(column)
+    for ev in events:
+        table.add_row(
+            ev.created_at[:19].replace("T", " "),
+            escape(ev.project),
+            ev.kind,
+            ev.outcome,
+            ev.reason or "—",
+            escape(ev.detail),
+        )
+    console.print(table)
 
 
 if __name__ == "__main__":

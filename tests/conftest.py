@@ -23,6 +23,12 @@ def _hermetic_git(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
 
 
+@pytest.fixture(autouse=True)
+def _isolated_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Never touch the developer's real GitPilot state (db, logs, pid file)."""
+    monkeypatch.setenv("GITPILOT_STATE_DIR", str(tmp_path / "default-state"))
+
+
 @pytest.fixture
 def make_repo(tmp_path: Path) -> RepoFactory:
     """Create an isolated, empty Git repository and return its path."""

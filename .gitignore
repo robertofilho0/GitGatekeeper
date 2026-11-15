@@ -8,6 +8,8 @@ data/*.sqlite3config/projects.yaml
 dist/
 *.egg-info/
 .env
+.env.*
+!.env.example
 # Environment variables
 htmlcov/
 # IDE

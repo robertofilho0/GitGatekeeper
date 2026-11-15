@@ -1,0 +1,259 @@
+"""The GitPilot service: watches projects and runs the commit/push cycle.
+
+Flow for each project::
+
+    file change ─▶ monitor ─▶ inactivity detector ─(quiet for N minutes)─▶ cycle
+    cycle: commit engine ─▶ [push engine if auto_push] ─▶ history
+
+It runs in the foreground until :meth:`GitPilotService.request_stop` is called
+(the CLI wires that to SIGINT/SIGTERM). Running it in the background is the job
+of a supervisor such as systemd, not of this class.
+
+Restarts lose nothing: on start every project is scanned, and one with pending
+changes (or, with auto-push, unpublished commits) is queued again as if it had
+just been touched.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import logging
+import os
+import threading
+import time
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from gitpilot.config import AppConfig, ProjectConfig
+from gitpilot.core.commit_engine import CommitEngine, CommitResult, Outcome
+from gitpilot.core.detector import InactivityDetector
+from gitpilot.core.inactivity import thresholds_from_config
+from gitpilot.core.instance import InstanceLock
+from gitpilot.core.monitor import MonitoredProject, RepositoryMonitor
+from gitpilot.core.push_engine import PushEngine, PushOutcome, PushResult
+from gitpilot.git.analyzer import analyze_repository
+from gitpilot.git.repository import GitError
+from gitpilot.storage import HistoryRecorder, HistoryStore, StorageError
+
+logger = logging.getLogger(__name__)
+
+DB_FILE_NAME = "gitpilot.db"
+STATUS_FILE_NAME = "status.json"
+DEFAULT_STATUS_INTERVAL_SECONDS = 5.0
+
+
+class ServiceError(Exception):
+    """The service cannot start (nothing to monitor, history unavailable...)."""
+
+
+def history_path(state_dir: Path) -> Path:
+    return state_dir / DB_FILE_NAME
+
+
+def status_path(state_dir: Path) -> Path:
+    return state_dir / STATUS_FILE_NAME
+
+
+@dataclass(frozen=True, slots=True)
+class CycleReport:
+    project: str
+    commit: CommitResult
+    push: PushResult | None
+
+
+class GitPilotService:
+    def __init__(
+        self,
+        config: AppConfig,
+        *,
+        state_dir: Path,
+        store: HistoryStore | None = None,
+        commit_engine: CommitEngine | None = None,
+        push_engine: PushEngine | None = None,
+        thresholds: Mapping[str, float] | None = None,
+        debounce: float = 2.0,
+        max_wait: float = 10.0,
+        status_interval: float = DEFAULT_STATUS_INTERVAL_SECONDS,
+    ) -> None:
+        self._config = config
+        self._state_dir = state_dir
+        self._projects: dict[str, ProjectConfig] = {
+            p.name: p for p in config.projects if p.enabled
+        }
+        if not self._projects:
+            raise ServiceError("no enabled projects to monitor")
+        if status_interval <= 0:
+            raise ValueError("status_interval must be positive")
+        self._debounce = debounce
+        self._max_wait = max_wait
+        self._status_interval = status_interval
+        self._thresholds = dict(thresholds or thresholds_from_config(config))
+
+        if store is None:
+            try:
+                store = HistoryStore.open(history_path(state_dir))
+            except StorageError as exc:
+                raise ServiceError(f"history database unavailable: {exc}") from exc
+        self._store = store
+        self._recorder = HistoryRecorder(store)
+        locks = state_dir / "locks"
+        self._commit_engine = commit_engine or CommitEngine(
+            lock_dir=locks, is_duplicate=self._recorder.is_duplicate
+        )
+        self._push_engine = push_engine or PushEngine(
+            lock_dir=locks, owns_commit=self._recorder.owns_commit
+        )
+
+        self._stop = threading.Event()
+        self._started_at: datetime | None = None
+        self._monitor: RepositoryMonitor | None = None
+        self._detector: InactivityDetector | None = None
+
+    # -- lifecycle ---------------------------------------------------------------
+    def request_stop(self) -> None:
+        """Ask :meth:`run` to return. Safe from a signal handler or any thread."""
+        self._stop.set()
+
+    def run(self) -> None:
+        """Run until :meth:`request_stop`. Raises if another instance is running."""
+        with InstanceLock(self._state_dir):
+            self._stop.clear()
+            self._started_at = datetime.now(UTC)
+            try:
+                self._start()
+                self._write_status()
+                while not self._stop.wait(self._status_interval):
+                    self._write_status()
+            finally:
+                self._shutdown()
+
+    def _start(self) -> None:
+        detector = InactivityDetector(
+            {n: t for n, t in self._thresholds.items() if n in self._projects},
+            self.process,
+        )
+        monitor = RepositoryMonitor(
+            [MonitoredProject(p.name, p.path) for p in self._projects.values()],
+            detector.handle_activity,
+            debounce=self._debounce,
+            max_wait=self._max_wait,
+        )
+        detector.start()
+        try:
+            monitor.start()
+        except BaseException:
+            detector.stop()
+            raise
+        self._detector, self._monitor = detector, monitor
+        for name, reason in monitor.errors.items():
+            logger.error("cannot watch project %s: %s", name, reason)
+        logger.info(
+            "GitPilot started: watching %s", ", ".join(monitor.watched_projects)
+        )
+        self._scan_pending(monitor.watched_projects)
+
+    def _shutdown(self) -> None:
+        logger.info("GitPilot stopping")
+        monitor, detector = self._monitor, self._detector
+        # Monitor first, so its last pending batch still reaches the detector;
+        # the detector then lets any running cycle finish.
+        if monitor is not None:
+            monitor.stop()
+        if detector is not None:
+            detector.stop()
+        self._monitor = self._detector = None
+        with contextlib.suppress(OSError):
+            status_path(self._state_dir).unlink()
+        logger.info("GitPilot stopped")
+
+    def _scan_pending(self, watched: list[str]) -> None:
+        """Queue projects that already have work waiting (restart recovery)."""
+        detector = self._detector
+        assert detector is not None
+        for name in watched:
+            project = self._projects[name]
+            try:
+                snapshot = analyze_repository(project.path)
+            except GitError as exc:
+                logger.error("startup scan of %s failed: %s", name, exc)
+                continue
+            unpublished = self._config.effective_auto_push(project) and bool(
+                snapshot.branch.ahead
+            )
+            if snapshot.files or unpublished:
+                logger.info("project %s has pending work; queued", name)
+                detector.record_activity(name)
+
+    # -- one cycle -----------------------------------------------------------------
+    def process(self, name: str) -> CycleReport:
+        """Run the commit (and, if enabled, push) cycle for one project."""
+        project = self._projects[name]
+        commit = self._commit_engine.run(project.path)
+        if commit.outcome is not Outcome.NOTHING_TO_COMMIT:  # quiet cycles are not news
+            self._recorder.record_commit(name, commit)
+
+        push: PushResult | None = None
+        if self._config.effective_auto_push(project):
+            push = self._push_engine.run(project.path)
+            if push.outcome is not PushOutcome.NOTHING_TO_PUSH:
+                self._recorder.record_push(name, push)
+
+        logger.info(
+            "cycle %s: commit=%s push=%s",
+            name,
+            commit.outcome.value,
+            push.outcome.value if push else "disabled",
+        )
+        return CycleReport(name, commit, push)
+
+    # -- status file (read by `gitpilot status`) ---
+    def _write_status(self) -> None:
+        detector, monitor = self._detector, self._monitor
+        if detector is None or monitor is None or self._started_at is None:
+            return
+        snapshots = {s.project: s for s in detector.snapshot()}
+        errors = monitor.errors
+        watched = set(monitor.watched_projects)
+        projects = []
+        for name, project in self._projects.items():
+            snap = snapshots.get(name)
+            projects.append(
+                {
+                    "name": name,
+                    "watching": name in watched,
+                    "error": errors.get(name),
+                    "state": snap.state.value if snap else "idle",
+                    "idle_seconds": snap.idle_seconds if snap else None,
+                    "remaining_seconds": snap.remaining_seconds if snap else None,
+                    "threshold_seconds": snap.threshold_seconds if snap else None,
+                    "auto_push": self._config.effective_auto_push(project),
+                }
+            )
+        payload = {
+            "pid": os.getpid(),
+            "started_at": self._started_at.isoformat(timespec="seconds"),
+            "updated_at": time.time(),
+            "interval": self._status_interval,
+            "projects": projects,
+        }
+        path = status_path(self._state_dir)
+        tmp = path.with_suffix(".tmp")
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle)
+            os.replace(tmp, path)
+        except OSError:
+            logger.exception("could not write the status file")
+
+
+def read_status(state_dir: Path) -> dict[str, object] | None:
+    """The running service's last status snapshot, or ``None`` if unreadable."""
+    try:
+        data = json.loads(status_path(state_dir).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None

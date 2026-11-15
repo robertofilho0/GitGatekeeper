@@ -91,9 +91,14 @@ class PushResult:
         return self.outcome is PushOutcome.PUSHED
 
 
+def mask_url_credentials(text: str) -> str:
+    """Replace ``user:token@`` in any URL inside ``text`` with ``***@``."""
+    return _URL_CREDENTIALS.sub(r"\1***@", text)
+
+
 def redact(text: str) -> str:
-    """Mask ``user:token@`` credentials embedded in URLs and shorten the text."""
-    text = _URL_CREDENTIALS.sub(r"\1***@", text.strip())
+    """Mask URL credentials and shorten the text for results and logs."""
+    text = mask_url_credentials(text.strip())
     return text if len(text) <= _DETAIL_LIMIT else "..." + text[-_DETAIL_LIMIT:]
 
 

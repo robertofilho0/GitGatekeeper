@@ -24,12 +24,6 @@ def test_version() -> None:
     assert __version__ in result.output
 
 
-def test_status_does_not_claim_monitoring() -> None:
-    result = runner.invoke(app, ["status"])
-    assert result.exit_code == 0
-    assert "not monitoring" in result.output
-
-
 def test_projects_empty(cfg: list[str]) -> None:
     result = runner.invoke(app, ["projects", *cfg])
     assert result.exit_code == 0

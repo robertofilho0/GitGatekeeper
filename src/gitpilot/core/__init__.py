@@ -1,4 +1,8 @@
-"""Core domain logic."""
+"""Core domain logic.
+
+``gitpilot.core.service`` is deliberately not re-exported here: it depends on
+``gitpilot.storage``, which itself imports this package.
+"""
 
 from gitpilot.core.commit_engine import (
     CommitEngine,
@@ -7,6 +11,7 @@ from gitpilot.core.commit_engine import (
     Reason,
     select_files,
 )
+from gitpilot.core.instance import AlreadyRunningError, InstanceLock
 from gitpilot.core.locking import LockHeldError, RepositoryLock, default_state_dir
 from gitpilot.core.project_manager import (
     ProjectError,
@@ -16,6 +21,8 @@ from gitpilot.core.project_manager import (
 from gitpilot.core.push_engine import PushEngine, PushOutcome, PushReason, PushResult
 
 __all__ = [
+    "AlreadyRunningError",
+    "InstanceLock",
     "CommitEngine",
     "CommitResult",
     "LockHeldError",
