@@ -1,31 +1,28 @@
-# Python
+
+build/
+config/projects.yaml
+.coverage
+data/*.db
+data/*.db-*
+data/*.sqlite3config/projects.yaml
+dist/
+*.egg-info/
+.env
+# Environment variables
+htmlcov/
+# IDE
+.idea/
+# Local database
+*.log
+# Logs
+.mypy_cache/
 __pycache__/
 *.py[cod]
-*.egg-info/
-dist/
-build/
-
-# Virtual environment
-.venv/
-
-# Environment variables
-.env
-
-# IDE
-.vscode/
-.idea/
-
-# Tests
 .pytest_cache/
-.coverage
-htmlcov/
-
+# Python
+.ruff_cache/
+# Tests
 # Type checking
-.mypy_cache/
-
-# Logs
-*.log
-
-# Local database
-data/*.db
-data/*.sqlite3config/projects.yaml
+.venv/
+# Virtual environment
+.vscode/
