@@ -2,11 +2,23 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 DEFAULT_INACTIVITY_MINUTES = 10
+MODULE_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+
+
+DEFAULT_PROTECTED_BRANCHES = ("main", "master")
+
+
+def _clean_branch_patterns(value: list[str]) -> list[str]:
+    cleaned = [item.strip() for item in value]
+    if any(not item for item in cleaned):
+        raise ValueError("protected branch names must not be blank")
+    return cleaned
 
 
 class ProjectConfig(BaseModel):
@@ -20,6 +32,43 @@ class ProjectConfig(BaseModel):
     # ``None`` means "use the global value".
     inactivity_minutes: int | None = Field(default=None, ge=1)
     auto_push: bool | None = None
+    # ``None`` means "use the global value".
+    protected_branches: list[str] | None = None
+    split_commits: bool | None = None
+    # Optional hand-made map of the project's modules: name -> paths (a folder
+    # prefix like "src/billing" or a glob like "app/**/*Invoice*.php"). It
+    # refines what GitPilot detects on its own; leave it out to rely on that.
+    modules: dict[str, list[str]] = Field(default_factory=dict)
+
+    @field_validator("modules")
+    @classmethod
+    def _check_modules(cls, value: dict[str, list[str]]) -> dict[str, list[str]]:
+        cleaned: dict[str, list[str]] = {}
+        for name, patterns in value.items():
+            if not MODULE_NAME.match(name):
+                raise ValueError(
+                    f"invalid module name {name!r}: use lowercase letters, "
+                    "digits, '.', '_' or '-'"
+                )
+            if not patterns:
+                raise ValueError(f"module {name!r} needs at least one path")
+            checked: list[str] = []
+            for pattern in patterns:
+                pattern = pattern.strip()
+                parts = pattern.split("/")
+                if not pattern or pattern.startswith("/") or ".." in parts:
+                    raise ValueError(
+                        f"module {name!r}: paths must be relative to the "
+                        f"repository and must not contain '..': {pattern!r}"
+                    )
+                checked.append(pattern)
+            cleaned[name] = checked
+        return cleaned
+
+    @field_validator("protected_branches")
+    @classmethod
+    def _check_protected(cls, value: list[str] | None) -> list[str] | None:
+        return _clean_branch_patterns(value) if value is not None else None
 
     @field_validator("name")
     @classmethod
@@ -45,7 +94,19 @@ class AppConfig(BaseModel):
 
     inactivity_minutes: int = Field(default=DEFAULT_INACTIVITY_MINUTES, ge=1)
     auto_push: bool = False
+    # Branches (names or globs such as "release/*") GitPilot never commits to
+    # or pushes to. Set to [] to switch the protection off.
+    protected_branches: list[str] = Field(
+        default_factory=lambda: list(DEFAULT_PROTECTED_BRANCHES)
+    )
+    # One commit per module/docs/config group instead of a single commit.
+    split_commits: bool = True
     projects: list[ProjectConfig] = Field(default_factory=list)
+
+    @field_validator("protected_branches")
+    @classmethod
+    def _check_protected(cls, value: list[str]) -> list[str]:
+        return _clean_branch_patterns(value)
 
     @model_validator(mode="after")
     def _reject_duplicates(self) -> AppConfig:
@@ -72,3 +133,15 @@ class AppConfig(BaseModel):
         if project.auto_push is not None:
             return project.auto_push
         return self.auto_push
+
+    def effective_protected_branches(self, project: ProjectConfig) -> list[str]:
+        """Return the protected branch patterns for ``project``."""
+        if project.protected_branches is not None:
+            return project.protected_branches
+        return self.protected_branches
+
+    def effective_split_commits(self, project: ProjectConfig) -> bool:
+        """Return whether commits are split by area for ``project``."""
+        if project.split_commits is not None:
+            return project.split_commits
+        return self.split_commits

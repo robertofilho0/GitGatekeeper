@@ -9,10 +9,22 @@ inactivity_minutes: 10
 # Push after committing. Default: false. Can be overridden per project.
 auto_push: false
 
+# Branches GitPilot never commits to or pushes (names or globs). Default below;
+# use [] to disable. Can be overridden per project.
+protected_branches: [main, master]
+
+# One commit per module / docs / config group instead of a single commit.
+split_commits: true
+
 projects:
   - name: my-project
     path: /home/you/projects/my-project
     enabled: true
+    # Optional: name the parts of your architecture. Without it GitPilot infers
+    # modules from folder and file names (see `gitpilot profile my-project`).
+    modules:
+      payments: [src/billing]
+      ui: [assets/css, resources/views]
 
   - name: notes
     path: /home/you/notes

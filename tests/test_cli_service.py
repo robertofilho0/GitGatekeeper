@@ -437,3 +437,41 @@ def test_real_process_start_commit_and_stop(
         proc.stdout.close()
     assert not status_path(state).exists()
     assert "GitPilot stopped" in log_file_path(state).read_text()
+
+
+# -- profile -------------------------------------------------------------------------
+
+
+def test_profile_shows_what_gitpilot_learned(
+    opts: list[str], config_path: Path, repo: Path
+) -> None:
+    register(config_path, repo, modules={"ui": ["style.css"]})
+    cfg_only = ["--config", opts[1]]
+    out = runner.invoke(
+        app, ["profile", "proj", "-p", "style.css", "-p", "src/Foo.php", *cfg_only]
+    ).output
+    assert "style.css → ui" in out
+    assert "src/Foo.php → foo" in out
+
+
+def test_profile_without_overrides_explains_inference(
+    opts: list[str], config_path: Path, repo: Path
+) -> None:
+    register(config_path, repo)
+    out = runner.invoke(app, ["profile", "proj", "--config", opts[1]]).output
+    assert "inferred" in out
+
+
+def test_profile_unknown_project_fails(opts: list[str], config_path: Path) -> None:
+    result = runner.invoke(app, ["profile", "nope", "--config", opts[1]])
+    assert result.exit_code == 1
+
+
+def test_profile_does_not_touch_the_repository(
+    opts: list[str], config_path: Path, repo: Path
+) -> None:
+    register(config_path, repo)
+    write(repo, "dirty.txt", "d\n")
+    before = git(repo, "status", "--porcelain=v2").stdout
+    runner.invoke(app, ["profile", "proj", "--config", opts[1]])
+    assert git(repo, "status", "--porcelain=v2").stdout == before

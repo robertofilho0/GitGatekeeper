@@ -65,6 +65,7 @@ class PushReason(StrEnum):
     BLOCKED = "blocked"
     LOCKED = "locked"
     FOREIGN_COMMITS = "foreign-commits"
+    PROTECTED_BRANCH = "protected-branch"
     UNPUBLISHED_SUBMODULE = "unpublished-submodule"
     REJECTED = "rejected"
     AUTH_FAILED = "auth-failed"
@@ -158,6 +159,7 @@ class PushEngine:
         *,
         lock_dir: Path,
         owns_commit: Callable[[str], bool] | None = None,
+        is_protected: Callable[[Path, str], bool] | None = None,
         timeout: float = PUSH_TIMEOUT_SECONDS,
     ) -> None:
         """
@@ -170,6 +172,7 @@ class PushEngine:
             raise ValueError("timeout must be positive")
         self._lock_dir = lock_dir
         self._owns_commit = owns_commit
+        self._is_protected = is_protected
         self._timeout = timeout
 
     def run(self, repo: Path) -> PushResult:
@@ -218,6 +221,19 @@ class PushEngine:
         if isinstance(target, str):
             return self._skip(root, PushReason.NO_UPSTREAM, target, branch.name)
         remote, remote_ref = target
+
+        if self._is_protected is not None:
+            published = remote_ref.removeprefix("refs/heads/")
+            for name in (branch.name, published):
+                if self._is_protected(root, name):
+                    return self._skip(
+                        root,
+                        PushReason.PROTECTED_BRANCH,
+                        f"branch {name!r} is protected; GitPilot never pushes to it",
+                        branch.name,
+                        remote,
+                        remote_ref,
+                    )
 
         if branch.ahead is None:
             return self._skip(

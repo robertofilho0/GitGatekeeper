@@ -95,9 +95,12 @@ def make_service(
     state: Path,
     *,
     auto_push: bool = False,
+    protected: list[str] | None = None,
     **kwargs: object,
 ) -> GitPilotService:
-    config = AppConfig(projects=projects, auto_push=auto_push)
+    config = AppConfig(
+        projects=projects, auto_push=auto_push, protected_branches=protected or []
+    )
     options: dict[str, object] = {
         "thresholds": {p.name: QUIET for p in projects},
         "debounce": 0.1,
@@ -166,6 +169,46 @@ def test_commits_after_inactivity_and_records_history(
     assert last.oid == head(repo)
     assert "feature.py" in last.files
     assert git(repo, "status", "--porcelain").stdout == ""
+
+
+def test_commit_message_names_what_changed_using_the_project_layout(
+    repo: Path, state: Path, store_of: Callable[[], HistoryStore]
+) -> None:
+    write(repo, "src/pkg/__init__.py", "")
+    write(
+        repo,
+        "src/pkg/billing/tax.py",
+        "class Tax:\n    def rate(self):\n        return 1\n",
+    )
+    commit_all(repo, "add billing")
+    before = commit_count(repo)
+    write(
+        repo,
+        "src/pkg/billing/tax.py",
+        "class Tax:\n    def rate(self):\n        return 2\n",
+    )
+    with Running(make_service([project(repo)], state)):
+        assert wait_for(lambda: commit_count(repo) > before)
+        assert wait_for(lambda: store_of().last_commit(repo.name) is not None)
+    last = store_of().last_commit(repo.name)
+    assert last is not None
+    assert last.scope == "billing"
+    assert "Tax.rate" in last.subject
+
+
+def test_user_defined_modules_decide_the_scope(
+    repo: Path, state: Path, store_of: Callable[[], HistoryStore]
+) -> None:
+    write(repo, "src/pkg/billing/tax.py", "x = 1\n")
+    commit_all(repo, "add tax")
+    before = commit_count(repo)
+    write(repo, "src/pkg/billing/tax.py", "x = 2\n")
+    proj = project(repo, modules={"payments": ["src/pkg/billing"]})
+    with Running(make_service([proj], state)):
+        assert wait_for(lambda: commit_count(repo) > before)
+        assert wait_for(lambda: store_of().last_commit(repo.name) is not None)
+    last = store_of().last_commit(repo.name)
+    assert last is not None and last.scope == "payments"
 
 
 def test_does_not_commit_while_the_user_keeps_working(repo: Path, state: Path) -> None:
@@ -252,6 +295,9 @@ def test_one_failing_project_does_not_stop_the_others(
             if repo == bad:
                 raise RuntimeError("engine blew up")
             return real.run(repo)
+
+        def run_all(self, repo: Path):  # type: ignore[no-untyped-def]
+            return [self.run(repo)]
 
     write(bad, "b.txt", "b\n")
     write(good, "g.txt", "g\n")

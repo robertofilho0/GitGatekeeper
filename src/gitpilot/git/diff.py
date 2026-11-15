@@ -11,6 +11,7 @@ Safety notes
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,6 +22,7 @@ from gitpilot.git.sensitive import is_sensitive_path
 
 MAX_CONTENT_FILES = 40
 MAX_LINES_PER_FILE = 2000
+MAX_BLOB_BYTES = 1_000_000
 DIFF_TIMEOUT_SECONDS = 30.0
 
 _STATUS_LETTERS = {
@@ -48,6 +50,13 @@ class FileDiff:
     # Transient and possibly secret: never persist or log these.
     added_lines: tuple[str, ...] = field(default=(), repr=False)
     removed_lines: tuple[str, ...] = field(default=(), repr=False)
+    # Where the added lines sit in the new file (1-based), aligned with
+    # ``added_lines`` when no limit was hit.
+    added_line_numbers: tuple[int, ...] = field(default=(), repr=False)
+    # Identifiers only (function/class names): the definitions that contain
+    # changed lines, e.g. "Cart.total". Filled in by
+    # :func:`gitpilot.intelligence.context.add_touched_definitions`.
+    touched: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +149,34 @@ def parse_patch_lines(
     return tuple(added), tuple(removed)
 
 
+_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+
+
+def parse_added_line_numbers(patch: str, limit: int = MAX_LINES_PER_FILE) -> list[int]:
+    """1-based line numbers, in the new file, of the lines a ``-U0`` patch adds."""
+    numbers: list[int] = []
+    for line in patch.split("\n"):
+        header = _HUNK.match(line)
+        if header:
+            cursor = int(header.group(1))
+            continue
+        if line.startswith("+") and not line.startswith("+++"):
+            if len(numbers) < limit:
+                numbers.append(cursor)
+            cursor += 1
+    return numbers
+
+
+def read_staged_text(repo: Path, path: str) -> list[str] | None:
+    """Lines of the staged version of ``path`` (None if unavailable or huge)."""
+    result = run_git(
+        ["cat-file", "blob", f":0:{path}"], cwd=repo, timeout=DIFF_TIMEOUT_SECONDS
+    )
+    if result.returncode != 0 or len(result.stdout) > MAX_BLOB_BYTES:
+        return None
+    return result.stdout.split("\n")
+
+
 def _diff(repo: Path, extra: list[str], paths: Sequence[str]) -> str:
     args = [
         "--literal-pathspecs",
@@ -189,12 +226,14 @@ def read_staged_diff(
         added_lines: tuple[str, ...] = ()
         removed_lines: tuple[str, ...] = ()
         content_read = False
+        line_numbers: tuple[int, ...] = ()
         if not binary and not sensitive and content_budget > 0:
             content_budget -= 1
             targets = [old_path, path] if old_path else [path]
             patch = _diff(repo, ["-U0"], targets)
             added_lines, removed_lines = parse_patch_lines(patch, max_lines_per_file)
             content_read = True
+            line_numbers = tuple(parse_added_line_numbers(patch, max_lines_per_file))
         files.append(
             FileDiff(
                 path=path,
@@ -207,6 +246,7 @@ def read_staged_diff(
                 content_read=content_read,
                 added_lines=added_lines,
                 removed_lines=removed_lines,
+                added_line_numbers=line_numbers,
             )
         )
     return DiffSummary(tuple(files))

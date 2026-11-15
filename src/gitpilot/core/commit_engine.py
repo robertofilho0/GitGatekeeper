@@ -38,6 +38,7 @@ from gitpilot.git.models import ChangeType, FileStatus, RepositorySnapshot
 from gitpilot.git.repository import GitError, find_repository_root, run_git
 from gitpilot.git.secrets import SecretFinding, scan_lines
 from gitpilot.git.sensitive import is_sensitive_path
+from gitpilot.intelligence.context import add_touched_definitions
 from gitpilot.intelligence.message import CommitMessage
 from gitpilot.intelligence.provider import MessageGenerator, generate_commit_message
 
@@ -70,6 +71,7 @@ class Reason(StrEnum):
     DUPLICATE = "duplicate"
     GIT_FAILED = "git-failed"
     COMMIT_REJECTED = "commit-rejected"
+    PROTECTED_BRANCH = "protected-branch"
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,6 +127,9 @@ def _exclusion_reason(status: FileStatus) -> str | None:
     return None
 
 
+Grouper = Callable[[tuple[str, ...]], list[tuple[str, ...]]]
+
+
 @dataclass(frozen=True, slots=True)
 class _Plan:
     """What one cycle intends to commit (empty before a selection exists)."""
@@ -154,22 +159,44 @@ class CommitEngine:
         *,
         lock_dir: Path,
         generator: MessageGenerator | None = None,
+        generator_for: Callable[[Path], MessageGenerator | None] | None = None,
         max_files: int = DEFAULT_MAX_FILES,
         is_duplicate: Callable[[str], bool] | None = None,
         dry_run: bool = False,
+        is_protected: Callable[[Path, str], bool] | None = None,
+        grouper_for: Callable[[Path], Grouper | None] | None = None,
     ) -> None:
         """
         ``lock_dir`` holds the per-repository lock files. ``is_duplicate`` is
         asked about the change-set fingerprint right before committing; return
         True to refuse a change set that was already committed.
+        ``generator_for`` picks a message generator per repository (for example
+        one that knows the project's architecture); it wins over ``generator``.
+        If it fails, the built-in rules are used.
+        ``is_protected(root, branch)`` returning True makes the engine refuse to
+        commit on that branch. ``grouper_for(root)`` returns a function that
+        splits the changed paths into groups for :meth:`run_all`; ``None``
+        means one commit for everything.
         """
         if max_files < 1:
             raise ValueError("max_files must be at least 1")
         self._lock_dir = lock_dir
         self._generator = generator
+        self._generator_for = generator_for
         self._max_files = max_files
         self._is_duplicate = is_duplicate
         self._dry_run = dry_run
+        self._is_protected = is_protected
+        self._grouper_for = grouper_for
+
+    def _pick_generator(self, root: Path) -> MessageGenerator | None:
+        if self._generator_for is None:
+            return self._generator
+        try:
+            return self._generator_for(root)
+        except Exception:  # a broken profile must never block a commit
+            logger.warning("could not build a generator for %s", root, exc_info=True)
+            return None
 
     def run(self, repo: Path) -> CommitResult:
         """Run one commit cycle for ``repo``. Never raises for Git problems."""
@@ -191,8 +218,76 @@ class CommitEngine:
             logger.error("commit cycle failed for %s: %s", repo, exc)
             return CommitResult(Outcome.FAILED, repo, Reason.GIT_FAILED, str(exc))
 
+    def run_all(self, repo: Path) -> list[CommitResult]:
+        """Like :meth:`run`, but one commit per group of related files.
+
+        Everything happens under a single lock. The loop stops at the first
+        group that is not committed; whatever is left is picked up by the next
+        cycle, so nothing is lost and nothing is forced.
+        """
+        try:
+            root = find_repository_root(repo)
+            if root is None:
+                return [self.run(repo)]
+            try:
+                with RepositoryLock(self._lock_dir, root):
+                    return self._cycle_groups(root)
+            except LockHeldError as exc:
+                return [CommitResult(Outcome.SKIPPED, root, Reason.LOCKED, str(exc))]
+        except (GitError, OSError) as exc:
+            logger.error("commit cycle failed for %s: %s", repo, exc)
+            return [CommitResult(Outcome.FAILED, repo, Reason.GIT_FAILED, str(exc))]
+
+    def _cycle_groups(self, root: Path) -> list[CommitResult]:
+        groups = self._plan_groups(root)
+        if len(groups) <= 1:
+            return [self._cycle(root)]
+        results: list[CommitResult] = []
+        for group in groups:
+            result = self._cycle(root, only=frozenset(group))
+            if result.outcome is Outcome.NOTHING_TO_COMMIT and results:
+                continue  # that group vanished meanwhile; the rest may go on
+            results.append(result)
+            if result.outcome is not Outcome.COMMITTED:
+                break
+        return results
+
+    def _plan_groups(self, root: Path) -> list[tuple[str, ...]]:
+        if self._grouper_for is None:
+            return []
+        snapshot = analyze_repository(root)
+        if snapshot.blockers or self._protected(root, snapshot):
+            return []
+        selected = select_files(snapshot).selected
+        if not selected or len(selected) > self._max_files:
+            return []  # the plain cycle reports these cases
+        try:
+            grouper = self._grouper_for(root)
+            if grouper is None:
+                return []
+            groups = grouper(tuple(f.path for f in selected))
+        except Exception:  # grouping is a nicety, never a reason to fail
+            logger.warning("could not group changes for %s", root, exc_info=True)
+            return []
+        # Defensive: the groups must be an exact partition of the selection.
+        flat = [p for g in groups for p in g]
+        if sorted(flat) != sorted(f.path for f in selected):
+            logger.warning("ignoring an inconsistent grouping for %s", root)
+            return []
+        return groups
+
+    def _protected(self, root: Path, snapshot: RepositorySnapshot) -> str | None:
+        name = snapshot.branch.name
+        if self._is_protected is None or name is None:
+            return None
+        try:
+            return name if self._is_protected(root, name) else None
+        except Exception:  # unknown policy: refuse rather than guess
+            logger.warning("protection check failed for %s", root, exc_info=True)
+            return name
+
     # -- the cycle -------------------------------------------------------------
-    def _cycle(self, root: Path) -> CommitResult:
+    def _cycle(self, root: Path, only: frozenset[str] | None = None) -> CommitResult:
         snapshot = analyze_repository(root)
         if snapshot.blockers:
             return self._result(
@@ -203,6 +298,11 @@ class CommitEngine:
             )
 
         selection = select_files(snapshot)
+        if only is not None:
+            selection = Selection(
+                tuple(f for f in selection.selected if f.path in only),
+                selection.skipped,
+            )
         if not selection.selected:
             only_user = any(
                 r == "already staged by the user" for _, r in selection.skipped
@@ -212,6 +312,14 @@ class CommitEngine:
                 Outcome.NOTHING_TO_COMMIT,
                 Reason.ONLY_USER_STAGED if only_user else Reason.NO_CHANGES,
                 "",
+            )
+        protected = self._protected(root, snapshot)
+        if protected is not None:
+            return self._result(
+                _Plan(root, skipped=selection.skipped, branch=protected),
+                Outcome.SKIPPED,
+                Reason.PROTECTED_BRANCH,
+                f"branch {protected!r} is protected; commit on another branch",
             )
         if len(selection.selected) > self._max_files:
             return self._result(
@@ -311,7 +419,8 @@ class CommitEngine:
                 f"cannot inspect: {', '.join(unverifiable)}",
             )
 
-        message = generate_commit_message(summary, generator=self._generator)
+        summary = add_touched_definitions(summary, root)
+        message = generate_commit_message(summary, generator=self._pick_generator(root))
         fingerprint = self._fingerprint(root, snapshot, paths)
         if self._is_duplicate is not None and self._is_duplicate(fingerprint):
             raise self._abort(

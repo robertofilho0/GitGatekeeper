@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import signal
 from datetime import UTC, datetime
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Annotated, NoReturn
 
@@ -25,6 +26,7 @@ from gitpilot.core.service import (
     read_status,
 )
 from gitpilot.git import GitError, analyze_repository
+from gitpilot.intelligence.profile import detect_profile
 from gitpilot.logging_setup import configure_logging, log_file_path, read_log_tail
 from gitpilot.storage import HistoryStore, StorageError
 
@@ -191,6 +193,47 @@ def disable(
     _restart_note(state_dir)
 
 
+@app.command()
+def profile(
+    name: Annotated[str, typer.Argument(help="Project name.")],
+    path: Annotated[
+        list[str] | None,
+        typer.Option("--path", "-p", help="Show which module this file belongs to."),
+    ] = None,
+    config: ConfigOption = None,
+) -> None:
+    """Show how GitPilot sees a project's architecture (read-only)."""
+    try:
+        project = _manager(config).get(name)
+    except (ConfigError, GitError) as exc:
+        _fail(str(exc))
+    detected = detect_profile(project.path, project.modules)
+    info = detected.describe()
+    console.print(f"[bold]{escape(project.name)}[/bold] → {escape(str(project.path))}")
+    console.print(f"Tracked files: {info['tracked_files']}")
+    console.print(f"Languages: {escape(', '.join(detected.languages) or '—')}")
+    console.print(f"Project kinds: {escape(', '.join(detected.kinds) or '—')}")
+    if detected.python_packages:
+        console.print(
+            f"Python packages: {escape(', '.join(sorted(detected.python_packages)))}"
+        )
+    if detected.rules:
+        table = Table(title="Modules from your configuration")
+        table.add_column("Module", style="bold")
+        table.add_column("Paths")
+        for rule in detected.rules:
+            table.add_row(escape(rule.name), escape(", ".join(rule.patterns)))
+        console.print(table)
+    else:
+        console.print(
+            "Modules are inferred from the folder and file names "
+            "(add a `modules:` block to the project to override)."
+        )
+    for item in path or []:
+        module = detected.module_for(item)
+        console.print(f"{escape(item)} → {escape(module) if module else '—'}")
+
+
 # -- service control ----------------------------------------------------------------
 
 
@@ -322,7 +365,15 @@ def status(config: ConfigOption = None, state_dir: StateDirOption = None) -> Non
     store = _open_store(state)
 
     table = Table(title="GitPilot status")
-    for column in ("Project", "State", "Idle", "Next cycle", "Pending", "Last commit"):
+    for column in (
+        "Project",
+        "Branch",
+        "State",
+        "Idle",
+        "Next cycle",
+        "Pending",
+        "Last commit",
+    ):
         table.add_column(column)
     table.add_column("Auto-push")
     for project in loaded.projects:
@@ -335,13 +386,22 @@ def status(config: ConfigOption = None, state_dir: StateDirOption = None) -> Non
             state_text = escape(str(info.get("state", "idle")))
         else:
             state_text = "—" if pid is None else "[yellow]not watched[/yellow]"
+        branch = "—"
         try:
-            pending = str(len(analyze_repository(project.path).files))
+            snap = analyze_repository(project.path)
+            pending = str(len(snap.files))
+            if snap.branch.name:
+                patterns = loaded.effective_protected_branches(project)
+                locked = any(fnmatchcase(snap.branch.name, p) for p in patterns)
+                branch = escape(snap.branch.name) + (
+                    " [yellow](protected)[/yellow]" if locked else ""
+                )
         except GitError:
             pending = "[red]unavailable[/red]"
         last = store.last_commit(project.name) if store else None
         table.add_row(
             escape(project.name),
+            branch,
             state_text,
             _fmt_seconds(info.get("idle_seconds")),
             _fmt_seconds(info.get("remaining_seconds")),

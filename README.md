@@ -11,6 +11,13 @@ belongs in a commit, it does nothing and writes down why.
 
 > Status: alpha (`0.1.0`). Linux only (developed and tested on Ubuntu 24.04).
 
+**Local-first and open source.** GitPilot makes no network requests of its own,
+has no telemetry, and uses no external API or hosted AI model. Your code and
+diffs never leave your machine. The only traffic is the `git push` you opt into,
+done by Git itself. Commit messages are written by transparent, deterministic
+rules you can read in [`src/gitpilot/intelligence/`](src/gitpilot/intelligence/).
+Tests enforce this (see [Tests](#tests)).
+
 ## Contents
 
 - [How it works](#how-it-works)
@@ -68,7 +75,10 @@ src/gitpilot/
     service.py          the orchestrator behind `gitpilot start`
   git/            Git CLI wrapper, status parser, analyzer, diff reader,
                   sensitive-file and secret detection
-  intelligence/   commit message generation (rules; interface for an LLM)
+  intelligence/   commit messages: rules, project profile, code context
+    profile.py          detects how a project is organised (modules)
+    context.py          which functions/classes a change touched
+    rules.py            the message generator
   storage/        SQLite database, history store, recorder
   cli/            Typer commands
   logging_setup.py  JSON-lines logging with credential masking
@@ -79,9 +89,10 @@ Design choices worth knowing:
 - **Git CLI, not a Git library.** Behaviour matches what you get in a terminal,
   including your hooks and configuration. Every call has a timeout, never uses
   a shell, and a timed-out process group is killed as a whole.
-- **Deterministic messages.** Messages come from rules, so the same change always
-  yields the same message. `intelligence/provider.py` defines the interface a
-  future LLM-backed generator would implement.
+- **Deterministic, local messages.** Messages come from rules, so the same change
+  always yields the same message, and nothing is sent anywhere.
+  `intelligence/provider.py` validates any generator's output and falls back to
+  the built-in rules, so a custom generator can be plugged in without risk.
 - **History is best effort and fails safe.** If the database cannot be written,
   GitPilot never assumes a commit is its own and never skips a duplicate check
   in a way that could publish something it should not.
@@ -123,6 +134,30 @@ projects:
     auto_push: true
 ```
 
+### Protected branches and split commits
+
+```yaml
+protected_branches: [main, master]   # default; names or globs ("release/*")
+split_commits: true                  # default
+projects:
+  - name: my-project
+    path: /home/you/projects/my-project
+    protected_branches: [main, "release/*"]   # per-project override
+    split_commits: false
+```
+
+- **Protected branches.** GitPilot never commits on a protected branch, and
+  never pushes a protected branch, nor a feature branch whose upstream is a
+  protected branch. The cycle is skipped and logged (`protected-branch`), and
+  your files are left untouched. Work on a feature branch, or set
+  `protected_branches: []` to switch the protection off. `gitpilot status`
+  shows the current branch and marks protected ones.
+- **Split commits.** One cycle can produce several commits: each module's code
+  together with its tests, then documentation, then build/configuration files.
+  Each commit gets its own message. If a group cannot be committed (for example
+  a possible secret), the cycle stops there and the remaining files are retried
+  next time. More than six groups, or a single group, means one commit.
+
 You rarely need to edit it by hand: `gitpilot add <path>` registers a repository.
 Keep your real `config/projects.yaml` out of version control.
 
@@ -143,6 +178,7 @@ needs it also accepts `--state-dir`.
 | `gitpilot remove <name>` | Unregister a project. The repository is never touched. |
 | `gitpilot enable <name>` | Turn monitoring of a project on. |
 | `gitpilot disable <name>` | Turn monitoring of a project off. |
+| `gitpilot profile <name> [-p FILE]` | Show how GitPilot sees a project's architecture, and which module a file belongs to. |
 | `gitpilot start` | Run in the foreground until Ctrl+C or `gitpilot stop`. |
 | `gitpilot stop` | Ask the running instance to stop (SIGTERM only, never SIGKILL). |
 | `gitpilot status` | Whether it is running, and per project: state, idle time, time to next cycle, pending files, last commit. |
@@ -266,11 +302,57 @@ These rules are enforced in code and covered by tests. They are not settings.
 
 ## Commit messages
 
-Messages follow Conventional Commits: `type(scope): subject`. The type
-(`feat`, `fix`, `docs`, `test`, `refactor`, `style`, `build`, `ci`, `chore`...)
-and scope come from the paths and the nature of the change, and a confidence
-level is stored with each commit. When nothing specific can be said, the message
-is deliberately generic rather than invented.
+Messages follow Conventional Commits: `type(scope): subject`, plus a body that
+lists what changed in each file. They are built from what the diff and the code
+actually show, never from guesses:
+
+- **What changed.** For source files GitPilot finds the functions, classes and
+  methods that contain the changed lines (`Cart.total`), for stylesheets the
+  selectors (`heatmap`, `stats`), and for Markdown the sections you edited.
+- **Where it changed.** The scope is the module that owns most of the change
+  (`feat(activity): ...`). Modules are detected from your project's layout, for
+  example `src/<package>/<module>/` in Python, or `ActivityService.php` giving
+  `activity`.
+- **Why (type).** `feat`, `fix`, `refactor`, `docs`, `test`, `style`, `perf`,
+  `build`, `ci` or `chore`, from the kinds of files, the structure of the change
+  and keywords. Every decision and its confidence are stored with the commit.
+
+Examples of what you get:
+
+```
+feat(activity): add ActivityService and JsonStore
+
+- added src/ActivityService.php (+203/-0): ActivityService, setDone, doneOn, grid
+- added src/JsonStore.php (+129/-0): JsonStore, read, update
+- modified style.css (+89/-2): heatmap, stats, shift
+
+docs: document Testes and Calendário de constância section
+fix(core): update ActivityService.streaks
+```
+
+When nothing specific can be said, the message stays plain rather than invented.
+Secret files and lines are never read into a message.
+
+### Telling GitPilot about your architecture (optional)
+
+Detection works without any setup. To name modules yourself, add a `modules`
+block to a project in `projects.yaml` (folder prefixes or globs, relative to the
+repository). The first matching module wins:
+
+```yaml
+projects:
+  - name: shop
+    path: /home/you/shop
+    modules:
+      payments: [src/billing, "app/**/*Invoice*.php"]
+      ui: [assets/css, resources/views]
+```
+
+Check what GitPilot understood with:
+
+```bash
+gitpilot profile shop -p src/billing/tax.py -p assets/css/site.css
+```
 
 ## Data and logs
 
@@ -293,6 +375,10 @@ pytest --cov=gitpilot --cov-report=term-missing   # coverage
 Tests use temporary directories and isolated repositories with a hermetic Git
 environment. They never touch your real repositories or your GitPilot state.
 
+Some tests guard the project's promises: no module may import network libraries,
+runtime dependencies are limited to `watchdog`, `pydantic`, `pyyaml`, `typer` and
+`rich`, and only the push engine may talk to a remote.
+
 ## Known limitations
 
 - A push that failed is retried at the next cycle (or the next start with
@@ -305,9 +391,10 @@ environment. They never touch your real repositories or your GitPilot state.
 
 ## Roadmap
 
-- LLM-backed commit message provider (opt-in, behind the existing interface).
+- Split one cycle into several commits by module (tests, docs, each module).
 - Reload configuration without restarting.
 - A command to preview what the next commit of a project would contain.
+- More languages in the code-context analysis (Java, C#, Ruby, Kotlin...).
 - Retry policy for failed pushes.
 - Desktop notifications.
 

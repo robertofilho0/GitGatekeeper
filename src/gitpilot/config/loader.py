@@ -64,6 +64,9 @@ def load_config(path: Path) -> AppConfig:
 def save_config(config: AppConfig, path: Path) -> None:
     """Atomically write ``config`` to ``path`` (temp file + rename)."""
     data = config.model_dump(mode="json", exclude_none=True)
+    for project in data.get("projects", []):
+        if not project.get("modules"):
+            project.pop("modules", None)  # keep the file free of empty blocks
     text = yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

@@ -133,3 +133,11 @@ def test_readme_is_in_english() -> None:
 
 def test_license_is_present() -> None:
     assert "MIT License" in (ROOT / "LICENSE").read_text(encoding="utf-8")
+
+
+def test_readme_promises_local_only_and_names_no_external_service() -> None:
+    text = README.read_text(encoding="utf-8").lower()
+    assert "no network requests of its own" in text
+    assert "no telemetry" in text
+    for service in ("openai", "anthropic", "api key", "chatgpt"):
+        assert service not in text

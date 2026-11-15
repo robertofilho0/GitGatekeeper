@@ -25,20 +25,37 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from gitpilot.config import AppConfig, ProjectConfig
-from gitpilot.core.commit_engine import CommitEngine, CommitResult, Outcome
+from gitpilot.core.commit_engine import (
+    CommitEngine,
+    CommitResult,
+    Grouper,
+    Outcome,
+)
 from gitpilot.core.detector import InactivityDetector
+from gitpilot.core.grouping import group_paths
 from gitpilot.core.inactivity import thresholds_from_config
 from gitpilot.core.instance import InstanceLock
 from gitpilot.core.monitor import MonitoredProject, RepositoryMonitor
 from gitpilot.core.push_engine import PushEngine, PushOutcome, PushResult
 from gitpilot.git.analyzer import analyze_repository
 from gitpilot.git.repository import GitError
+from gitpilot.intelligence import RuleBasedGenerator
+from gitpilot.intelligence.profile import detect_profile
 from gitpilot.storage import HistoryRecorder, HistoryStore, StorageError
 
 logger = logging.getLogger(__name__)
+
+
+def _same_repo(configured: Path, root: Path) -> bool:
+    try:
+        return configured.resolve() == root.resolve()
+    except OSError:
+        return False
+
 
 DB_FILE_NAME = "gitpilot.db"
 STATUS_FILE_NAME = "status.json"
@@ -62,6 +79,7 @@ class CycleReport:
     project: str
     commit: CommitResult
     push: PushResult | None
+    commits: tuple[CommitResult, ...] = ()
 
 
 class GitPilotService:
@@ -101,10 +119,16 @@ class GitPilotService:
         self._recorder = HistoryRecorder(store)
         locks = state_dir / "locks"
         self._commit_engine = commit_engine or CommitEngine(
-            lock_dir=locks, is_duplicate=self._recorder.is_duplicate
+            lock_dir=locks,
+            is_duplicate=self._recorder.is_duplicate,
+            generator_for=self._generator_for,
+            is_protected=self._is_protected,
+            grouper_for=self._grouper_for,
         )
         self._push_engine = push_engine or PushEngine(
-            lock_dir=locks, owns_commit=self._recorder.owns_commit
+            lock_dir=locks,
+            owns_commit=self._recorder.owns_commit,
+            is_protected=self._is_protected,
         )
 
         self._stop = threading.Event()
@@ -187,13 +211,43 @@ class GitPilotService:
                 logger.info("project %s has pending work; queued", name)
                 detector.record_activity(name)
 
+    def _generator_for(self, root: Path) -> RuleBasedGenerator:
+        """A message generator that knows the architecture of the repository."""
+        project = next(
+            (p for p in self._projects.values() if _same_repo(p.path, root)), None
+        )
+        modules = project.modules if project else {}
+        return RuleBasedGenerator(profile=detect_profile(root, modules))
+
+    def _project_for(self, root: Path) -> ProjectConfig | None:
+        return next(
+            (p for p in self._projects.values() if _same_repo(p.path, root)), None
+        )
+
+    def _is_protected(self, root: Path, branch: str) -> bool:
+        project = self._project_for(root)
+        if project is None:  # not one of ours: be conservative
+            patterns = self._config.protected_branches
+        else:
+            patterns = self._config.effective_protected_branches(project)
+        return any(fnmatchcase(branch, pattern) for pattern in patterns)
+
+    def _grouper_for(self, root: Path) -> Grouper | None:
+        project = self._project_for(root)
+        if project is None or not self._config.effective_split_commits(project):
+            return None
+        profile = detect_profile(root, project.modules)
+        return lambda paths: group_paths(paths, profile.module_for)
+
     # -- one cycle -----------------------------------------------------------------
     def process(self, name: str) -> CycleReport:
         """Run the commit (and, if enabled, push) cycle for one project."""
         project = self._projects[name]
-        commit = self._commit_engine.run(project.path)
-        if commit.outcome is not Outcome.NOTHING_TO_COMMIT:  # quiet cycles are not news
-            self._recorder.record_commit(name, commit)
+        commits = self._commit_engine.run_all(project.path)
+        for item in commits:
+            if item.outcome is not Outcome.NOTHING_TO_COMMIT:  # quiet is not news
+                self._recorder.record_commit(name, item)
+        commit = commits[-1]
 
         push: PushResult | None = None
         if self._config.effective_auto_push(project):
@@ -204,10 +258,10 @@ class GitPilotService:
         logger.info(
             "cycle %s: commit=%s push=%s",
             name,
-            commit.outcome.value,
+            ",".join(c.outcome.value for c in commits),
             push.outcome.value if push else "disabled",
         )
-        return CycleReport(name, commit, push)
+        return CycleReport(name, commit, push, tuple(commits))
 
     # -- status file (read by `gitpilot status`) ---
     def _write_status(self) -> None:
