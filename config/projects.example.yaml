@@ -1,10 +1,21 @@
-# Copy to projects.yaml, or just use `gitpilot add <path>`.
-inactivity_minutes: 10   # global default, overridable per project
-auto_push: false         # never push unless explicitly enabled
-projects: []
-# Example entry (paths must be absolute):
-#   - name: Nexus
-#     path: /home/you/Projects/backend/Nexus
-#     enabled: true
-#     inactivity_minutes: 5   # optional override
-#     auto_push: false        # optional override
+# GitPilot configuration example.
+# Copy to config/projects.yaml (or ~/.config/gitpilot/projects.yaml), or point
+# GITPILOT_CONFIG / --config at your own file. `gitpilot add <path>` edits this
+# file for you.
+
+# Minutes without file changes before a project is committed (default: 10).
+inactivity_minutes: 10
+
+# Push after committing. Default: false. Can be overridden per project.
+auto_push: false
+
+projects:
+  - name: my-project
+    path: /home/you/projects/my-project
+    enabled: true
+
+  - name: notes
+    path: /home/you/notes
+    enabled: true
+    inactivity_minutes: 30   # this project waits longer
+    auto_push: true          # and publishes after committing
