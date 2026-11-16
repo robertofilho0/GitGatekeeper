@@ -123,7 +123,15 @@ def looks_like_gitpilot(pid: int) -> bool:
         return False
     if Path(args[0]).name.lower() == "gitpilot":
         return True
-    return any("gitpilot" in arg.lower() for arg in args[1:])
+    # A mere mention is not enough: a folder called "GitPilot" (a venv, a
+    # checkout) appears in the paths of unrelated programs such as pytest.
+    # Only the entry point itself, ``-m gitpilot...`` or ``-c`` code count.
+    for previous, arg in zip(args, args[1:], strict=False):
+        if previous in ("-m", "-c") and "gitpilot" in arg.lower():
+            return True
+        if Path(arg).name.lower() in ("gitpilot", "gitpilot.py"):
+            return True
+    return False
 
 
 class StopOutcome(StrEnum):

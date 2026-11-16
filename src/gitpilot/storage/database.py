@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import contextlib
 import os
+import random
 import sqlite3
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -89,7 +91,7 @@ class Database:
 
         with self._connect() as connection:
             self._check_integrity(connection)
-            connection.execute("PRAGMA journal_mode = WAL")
+            self._enable_wal(connection)
             self._migrate(connection)
 
     @contextlib.contextmanager
@@ -141,6 +143,29 @@ class Database:
             raise StorageError(f"database error in {self._path}: {exc}") from exc
         finally:
             connection.close()
+
+    def _enable_wal(self, connection: sqlite3.Connection) -> None:
+        """Switch to WAL, tolerating other processes doing the same right now.
+
+        SQLite may answer "database is locked" to this particular PRAGMA at once,
+        without waiting for the busy timeout, when another connection is
+        switching modes (several processes opening a new file together). It is
+        harmless to try again, and a no-op once somebody else has finished.
+        """
+        deadline = time.monotonic() + self._busy_timeout
+        while True:
+            try:
+                row = connection.execute("PRAGMA journal_mode").fetchone()
+                if row is not None and str(row[0]).lower() == "wal":
+                    return
+                connection.execute("PRAGMA journal_mode = WAL")
+                return
+            except sqlite3.OperationalError as exc:
+                text = str(exc).lower()
+                busy = "locked" in text or "busy" in text
+                if not busy or time.monotonic() >= deadline:
+                    raise
+                time.sleep(random.uniform(0.01, 0.05))
 
     def _check_integrity(self, connection: sqlite3.Connection) -> None:
         try:

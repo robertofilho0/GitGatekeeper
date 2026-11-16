@@ -102,6 +102,18 @@ def test_lock_dies_with_the_process(tmp_path: Path) -> None:
         (["python", "-m", "gitpilot.cli.main", "start"], True),
         (["/usr/bin/sleep", "100"], False),
         (["vim", "notes.txt"], False),
+        (["python", "-c", "from gitpilot.cli.main import app; app()"], True),
+        # unrelated programs that merely live under a folder named GitPilot
+        (
+            [
+                "/home/u/Agents/GitPilot/.venv/bin/python",
+                "/home/u/Agents/GitPilot/.venv/bin/pytest",
+                "-q",
+            ],
+            False,
+        ),
+        (["python", "-m", "pytest", "/home/u/GitPilot/tests"], False),
+        (["vim", "/home/u/GitPilot/README.md"], False),
     ],
 )
 def test_looks_like_gitpilot(

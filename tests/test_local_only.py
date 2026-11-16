@@ -89,14 +89,23 @@ def git_verbs(path: Path) -> set[str]:
     return verbs
 
 
-def test_only_the_push_engine_talks_to_a_remote() -> None:
-    """Git is the only thing that may reach a remote, and only to push."""
+# The push engine pushes; `gitpilot check` may ask a remote one read-only question.
+REMOTE_MODULES = {"push_engine.py", "doctor.py"}
+
+
+def test_only_the_push_engine_and_check_talk_to_a_remote() -> None:
+    """Git is the only thing that may reach a remote: to push, or to probe."""
     offenders = {
         str(p.relative_to(SRC)): sorted(git_verbs(p) & REMOTE_VERBS)
         for p in SRC.rglob("*.py")
-        if p.name != "push_engine.py" and git_verbs(p) & REMOTE_VERBS
+        if p.name not in REMOTE_MODULES and git_verbs(p) & REMOTE_VERBS
     }
     assert offenders == {}
+
+
+def test_check_only_ever_probes_it_never_pushes_or_fetches() -> None:
+    verbs = git_verbs(SRC / "core" / "doctor.py")
+    assert verbs & REMOTE_VERBS == {"ls-remote"}
 
 
 def test_the_push_engine_never_fetches_or_pulls() -> None:

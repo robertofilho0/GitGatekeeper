@@ -40,7 +40,12 @@ from gitpilot.core.grouping import group_paths
 from gitpilot.core.inactivity import thresholds_from_config
 from gitpilot.core.instance import InstanceLock
 from gitpilot.core.monitor import MonitoredProject, RepositoryMonitor
-from gitpilot.core.push_engine import PushEngine, PushOutcome, PushResult
+from gitpilot.core.push_engine import (
+    PushEngine,
+    PushOutcome,
+    PushReason,
+    PushResult,
+)
 from gitpilot.git.analyzer import analyze_repository
 from gitpilot.git.repository import GitError
 from gitpilot.intelligence import RuleBasedGenerator
@@ -60,6 +65,9 @@ def _same_repo(configured: Path, root: Path) -> bool:
 DB_FILE_NAME = "gitpilot.db"
 STATUS_FILE_NAME = "status.json"
 DEFAULT_STATUS_INTERVAL_SECONDS = 5.0
+# Waits (seconds) before each new attempt after a transient push failure.
+DEFAULT_RETRY_DELAYS = (60.0, 300.0, 900.0, 1800.0, 1800.0, 1800.0)
+TRANSIENT_PUSH_REASONS = frozenset({PushReason.NETWORK, PushReason.TIMEOUT})
 
 
 class ServiceError(Exception):
@@ -95,6 +103,7 @@ class GitPilotService:
         debounce: float = 2.0,
         max_wait: float = 10.0,
         status_interval: float = DEFAULT_STATUS_INTERVAL_SECONDS,
+        retry_delays: tuple[float, ...] = DEFAULT_RETRY_DELAYS,
     ) -> None:
         self._config = config
         self._state_dir = state_dir
@@ -131,6 +140,12 @@ class GitPilotService:
             is_protected=self._is_protected,
         )
 
+        self._retry_delays = tuple(retry_delays)
+        self._retry_lock = threading.Lock()
+        self._retry_due: dict[str, tuple[float, int]] = {}  # name -> (when, attempt)
+        self._retry_running: set[str] = set()
+        self._retry_threads: list[threading.Thread] = []
+
         self._stop = threading.Event()
         self._started_at: datetime | None = None
         self._monitor: RepositoryMonitor | None = None
@@ -151,6 +166,7 @@ class GitPilotService:
                 self._write_status()
                 while not self._stop.wait(self._status_interval):
                     self._write_status()
+                    self._start_due_retries()
             finally:
                 self._shutdown()
 
@@ -189,6 +205,8 @@ class GitPilotService:
         if detector is not None:
             detector.stop()
         self._monitor = self._detector = None
+        for thread in list(self._retry_threads):
+            thread.join(timeout=5.0)
         with contextlib.suppress(OSError):
             status_path(self._state_dir).unlink()
         logger.info("GitPilot stopped")
@@ -255,6 +273,8 @@ class GitPilotService:
             if push.outcome is not PushOutcome.NOTHING_TO_PUSH:
                 self._recorder.record_push(name, push)
 
+        if push is not None:
+            self._plan_retry(name, push, attempt=0)
         logger.info(
             "cycle %s: commit=%s push=%s",
             name,
@@ -262,6 +282,65 @@ class GitPilotService:
             push.outcome.value if push else "disabled",
         )
         return CycleReport(name, commit, push, tuple(commits))
+
+    # -- push retries -------------------------------------------------------
+    def _plan_retry(self, name: str, push: PushResult, attempt: int) -> None:
+        """Schedule another push attempt after a transient failure, else clear."""
+        transient = push.reason in TRANSIENT_PUSH_REASONS
+        with self._retry_lock:
+            if not transient or attempt >= len(self._retry_delays):
+                if transient:
+                    logger.warning(
+                        "giving up retrying the push of %s; the next cycle or "
+                        "restart will try again",
+                        name,
+                    )
+                self._retry_due.pop(name, None)
+                return
+            delay = self._retry_delays[attempt]
+            self._retry_due[name] = (time.monotonic() + delay, attempt + 1)
+        logger.info("push of %s failed (%s); retrying in %ds", name, push.reason, delay)
+
+    def _start_due_retries(self) -> None:
+        now = time.monotonic()
+        with self._retry_lock:
+            due = [
+                (n, a)
+                for n, (when, a) in self._retry_due.items()
+                if when <= now and n not in self._retry_running
+            ]
+            for name, _ in due:
+                self._retry_running.add(name)
+            self._retry_threads = [t for t in self._retry_threads if t.is_alive()]
+        for name, attempt in due:
+            thread = threading.Thread(
+                target=self._retry_push,
+                args=(name, attempt),
+                name=f"gitpilot-push-retry-{name}",
+                daemon=True,
+            )
+            with self._retry_lock:
+                self._retry_threads.append(thread)
+            thread.start()
+
+    def _retry_push(self, name: str, attempt: int) -> None:
+        try:
+            project = self._projects[name]
+            if not self._config.effective_auto_push(project):
+                with self._retry_lock:
+                    self._retry_due.pop(name, None)
+                return
+            result = self._push_engine.run(project.path)
+            if result.outcome is not PushOutcome.NOTHING_TO_PUSH:
+                self._recorder.record_push(name, result)
+            self._plan_retry(name, result, attempt=attempt)
+        except Exception:
+            logger.exception("push retry for %s crashed", name)
+            with self._retry_lock:
+                self._retry_due.pop(name, None)
+        finally:
+            with self._retry_lock:
+                self._retry_running.discard(name)
 
     # -- status file (read by `gitpilot status`) ---
     def _write_status(self) -> None:

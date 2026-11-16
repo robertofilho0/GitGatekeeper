@@ -327,3 +327,43 @@ def test_deterministic() -> None:
 
 def test_every_decision_has_a_reason() -> None:
     assert gen(fd("src/a/x.py", M, add=["y"])).reasons
+
+
+def test_mostly_removed_code_is_a_refactor_even_with_a_new_definition() -> None:
+    removed = [f"    $x{i} = {i};" for i in range(116)]
+    m = gen(
+        fd(
+            "app/Livewire/Comandas/GerenciarComanda.php",
+            M,
+            add=["public function registarPagamento(): void", "{", "}"],
+            rem=removed,
+        )
+    )
+    assert m.type is CommitType.REFACTOR
+    assert m.subject == "simplify registarPagamento"
+
+
+def test_small_removals_with_a_new_definition_stay_a_feat() -> None:
+    m = gen(
+        fd(
+            "src/a/mod.py",
+            M,
+            add=["def fresh():", "    return 1"],
+            rem=[f"x{i}" for i in range(5)],
+        )
+    )
+    assert m.type is CommitType.FEAT
+
+
+def test_placeholder_files_do_not_name_the_commit() -> None:
+    m = gen(
+        fd("gerar-token.ts", A, add=["export function gerarToken() {}"]),
+        fd("public/uploads/.gitkeep", A, add=[]),
+    )
+    assert ".gitkeep" not in m.subject
+
+
+def test_placeholder_only_commit_is_a_chore() -> None:
+    m = gen(fd("public/uploads/.gitkeep", A, add=[]))
+    assert m.type is CommitType.CHORE
+    assert ".gitkeep" in m.subject

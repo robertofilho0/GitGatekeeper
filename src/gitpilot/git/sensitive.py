@@ -46,6 +46,16 @@ _SUFFIXES = (
     ".ppk",
     ".kdbx",
     ".tfvars",
+    # local databases: they change on every run and may hold real data
+    ".sqlite",
+    ".sqlite3",
+    ".db",
+    ".db-wal",
+    ".db-shm",
+    ".db-journal",
+    ".sqlite-wal",
+    ".sqlite-shm",
+    ".sqlite-journal",
 )
 _PREFIXES = ("service-account", "serviceaccount", "client_secret")
 _SENSITIVE_DIRS = frozenset({".ssh", ".aws", ".gnupg"})

@@ -194,3 +194,71 @@ def test_a_failing_migration_leaves_the_schema_untouched(
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 1
         names = {r[0] for r in connection.execute("SELECT name FROM sqlite_master")}
     assert "half_done" not in names
+
+
+class _FlakyWal:
+    """A connection whose WAL switch says 'locked' a few times first."""
+
+    def __init__(self, failures: int, mode: str = "delete") -> None:
+        self.failures = failures
+        self.mode = mode
+        self.calls = 0
+
+    def execute(self, sql: str):  # type: ignore[no-untyped-def]
+        import sqlite3
+
+        class Cursor:
+            def __init__(self, value: str | None) -> None:
+                self.value = value
+
+            def fetchone(self):  # type: ignore[no-untyped-def]
+                return (self.value,) if self.value is not None else None
+
+        if sql == "PRAGMA journal_mode":
+            return Cursor(self.mode)
+        self.calls += 1
+        if self.failures > 0:
+            self.failures -= 1
+            raise sqlite3.OperationalError("database is locked")
+        self.mode = "wal"
+        return Cursor("wal")
+
+
+def test_wal_switch_is_retried_when_another_process_holds_the_lock(
+    tmp_path: Path,
+) -> None:
+    db = Database(tmp_path / "h.db", busy_timeout=5.0)
+    connection = _FlakyWal(failures=3)
+    db._enable_wal(connection)  # type: ignore[arg-type]
+    assert connection.calls == 4 and connection.mode == "wal"
+
+
+def test_wal_switch_is_skipped_when_already_wal(tmp_path: Path) -> None:
+    connection = _FlakyWal(failures=99, mode="WAL")
+    Database(tmp_path / "h.db")._enable_wal(connection)  # type: ignore[arg-type]
+    assert connection.calls == 0
+
+
+def test_wal_switch_gives_up_after_the_timeout(tmp_path: Path) -> None:
+    import sqlite3
+
+    connection = _FlakyWal(failures=10**6)
+    with pytest.raises(sqlite3.OperationalError):
+        Database(tmp_path / "h.db", busy_timeout=0.2)._enable_wal(connection)  # type: ignore[arg-type]
+    assert connection.calls >= 2
+
+
+def test_other_sqlite_errors_are_not_retried(tmp_path: Path) -> None:
+    import sqlite3
+
+    class Broken(_FlakyWal):
+        def execute(self, sql: str):  # type: ignore[no-untyped-def]
+            if sql == "PRAGMA journal_mode":
+                return super().execute(sql)
+            self.calls += 1
+            raise sqlite3.OperationalError("disk I/O error")
+
+    connection = Broken(failures=0)
+    with pytest.raises(sqlite3.OperationalError, match="disk I/O"):
+        Database(tmp_path / "h.db")._enable_wal(connection)  # type: ignore[arg-type]
+    assert connection.calls == 1

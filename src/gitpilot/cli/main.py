@@ -15,7 +15,9 @@ from rich.table import Table
 
 from gitpilot import __version__
 from gitpilot.config import ConfigError, default_config_path
+from gitpilot.config.loader import USER_CONFIG
 from gitpilot.core import ProjectManager, default_state_dir
+from gitpilot.core.doctor import Level, check_project
 from gitpilot.core.instance import AlreadyRunningError, StopOutcome
 from gitpilot.core.instance import running_pid as _running_pid
 from gitpilot.core.instance import stop_running as _stop_running
@@ -83,6 +85,10 @@ def _restart_note(state_dir: Path | None) -> None:
 def _manager(config: Path | None) -> ProjectManager:
     path = config.expanduser().resolve() if config else default_config_path()
     return ProjectManager(path)
+
+
+def manager_path(config: Path | None) -> Path:
+    return _manager(config).config_path
 
 
 def _fail(message: str) -> NoReturn:
@@ -234,15 +240,70 @@ def profile(
         console.print(f"{escape(item)} → {escape(module) if module else '—'}")
 
 
+@app.command()
+def check(
+    name: Annotated[
+        str | None, typer.Argument(help="Project to check (default: all).")
+    ] = None,
+    config: ConfigOption = None,
+    offline: Annotated[
+        bool,
+        typer.Option(
+            "--offline", help="Do not contact the remotes (skip the access probe)."
+        ),
+    ] = False,
+) -> None:
+    """Check that each project can be committed and published (read-only).
+
+    Unless --offline is given, it asks each remote once (git ls-remote, never
+    prompting) whether it is reachable and accepts you.
+    """
+    try:
+        manager = _manager(config)
+        loaded = manager.load()
+        selected = [manager.get(name)] if name else list(loaded.projects)
+    except (ConfigError, GitError) as exc:
+        _fail(str(exc))
+    if not selected:
+        _fail("no projects configured; add one with `gitpilot add <path>`")
+    marks = {
+        Level.OK: "[green]ok[/green]",
+        Level.WARN: "[yellow]warn[/yellow]",
+        Level.FAIL: "[red]FAIL[/red]",
+    }
+    failed = False
+    for project in selected:
+        console.print(
+            f"[bold]{escape(project.name)}[/bold] → {escape(str(project.path))}"
+        )
+        for item in check_project(loaded, project, probe_remote=not offline):
+            failed = failed or item.level is Level.FAIL
+            console.print(f"  {marks[item.level]}  {escape(item.text)}")
+            if item.fix:
+                console.print(f"        fix: [cyan]{escape(item.fix)}[/cyan]")
+    if failed:
+        raise typer.Exit(1)
+
+
 # -- service control ----------------------------------------------------------------
 
 
 def _build_service(config: Path | None, state: Path) -> GitPilotService:
     """Separate function so tests can substitute a fast service."""
+    manager = _manager(config)
     try:
-        loaded = _manager(config).load()
+        loaded = manager.load()
         return GitPilotService(loaded, state_dir=state)
-    except (ConfigError, ServiceError) as exc:
+    except ServiceError as exc:
+        message = f"{exc} (config file in use: {manager.config_path})"
+        user_config = USER_CONFIG.expanduser()
+        if manager.config_path != user_config.resolve() and user_config.is_file():
+            message += (
+                f". Another config exists at {user_config}; to use it, pass "
+                "--config or set GITPILOT_CONFIG."
+            )
+        _fail(message)
+    except ConfigError as exc:
         _fail(str(exc))
 
 
@@ -273,6 +334,7 @@ def start(
         f"[bold green]GitPilot[/bold green] v{__version__} running "
         f"(logs: {escape(str(log_file_path(state)))}). Ctrl+C to stop."
     )
+    console.print(f"Config: {escape(str(manager_path(config)))}")
     try:
         service.run()
     except AlreadyRunningError as exc:
@@ -393,9 +455,11 @@ def status(config: ConfigOption = None, state_dir: StateDirOption = None) -> Non
             if snap.branch.name:
                 patterns = loaded.effective_protected_branches(project)
                 locked = any(fnmatchcase(snap.branch.name, p) for p in patterns)
-                branch = escape(snap.branch.name) + (
-                    " [yellow](protected)[/yellow]" if locked else ""
-                )
+                branch = escape(snap.branch.name)
+                if snap.branch.ahead:
+                    branch += f" ↑{snap.branch.ahead}"
+                if locked:
+                    branch += " [yellow](protected)[/yellow]"
         except GitError:
             pending = "[red]unavailable[/red]"
         last = store.last_commit(project.name) if store else None

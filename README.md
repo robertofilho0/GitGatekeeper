@@ -13,8 +13,9 @@ belongs in a commit, it does nothing and writes down why.
 
 **Local-first and open source.** GitPilot makes no network requests of its own,
 has no telemetry, and uses no external API or hosted AI model. Your code and
-diffs never leave your machine. The only traffic is the `git push` you opt into,
-done by Git itself. Commit messages are written by transparent, deterministic
+diffs never leave your machine. The only traffic is the `git push` you opt into
+and the read-only `git ls-remote` that `gitpilot check` runs against your own
+remotes (skip it with `--offline`), both done by Git itself. Commit messages are written by transparent, deterministic
 rules you can read in [`src/gitpilot/intelligence/`](src/gitpilot/intelligence/).
 Tests enforce this (see [Tests](#tests)).
 
@@ -151,12 +152,15 @@ projects:
   protected branch. The cycle is skipped and logged (`protected-branch`), and
   your files are left untouched. Work on a feature branch, or set
   `protected_branches: []` to switch the protection off. `gitpilot status`
-  shows the current branch and marks protected ones.
+  shows the current branch (with `↑N` for unpushed commits) and marks
+  protected ones. Run `gitpilot check` once before turning `auto_push` on.
 - **Split commits.** One cycle can produce several commits: each module's code
   together with its tests, then documentation, then build/configuration files.
   Each commit gets its own message. If a group cannot be committed (for example
   a possible secret), the cycle stops there and the remaining files are retried
-  next time. More than six groups, or a single group, means one commit.
+  next time. When there would be more than six groups (typical of layered
+  folders such as `Models/`, `Actions/`), GitPilot falls back to broad areas:
+  database, code, tests, docs, config. A single group means one commit.
 
 You rarely need to edit it by hand: `gitpilot add <path>` registers a repository.
 Keep your real `config/projects.yaml` out of version control.
@@ -181,6 +185,7 @@ needs it also accepts `--state-dir`.
 | `gitpilot profile <name> [-p FILE]` | Show how GitPilot sees a project's architecture, and which module a file belongs to. |
 | `gitpilot start` | Run in the foreground until Ctrl+C or `gitpilot stop`. |
 | `gitpilot stop` | Ask the running instance to stop (SIGTERM only, never SIGKILL). |
+| `gitpilot check [name] [--offline]` | Read-only readiness check per project: Git identity, protected branch, upstream, `auto_push`, commits behind/ahead, each problem with the command that fixes it. Also asks the remote once (`git ls-remote`, never prompting) whether it is reachable and accepts you; `--offline` skips that. Exits 1 on a blocking problem. |
 | `gitpilot status` | Whether it is running, and per project: state, idle time, time to next cycle, pending files, last commit. |
 | `gitpilot history [-p NAME] [-n N] [--files]` | Commits GitPilot made, and whether each was pushed. |
 | `gitpilot logs [-p NAME] [--kind commit\|push] [-n N] [--raw]` | Recent cycle events; `--raw` tails the JSON log file. |
@@ -377,12 +382,14 @@ environment. They never touch your real repositories or your GitPilot state.
 
 Some tests guard the project's promises: no module may import network libraries,
 runtime dependencies are limited to `watchdog`, `pydantic`, `pyyaml`, `typer` and
-`rich`, and only the push engine may talk to a remote.
+`rich`, and only the push engine (`git push`) and `gitpilot check` (`git ls-remote`,
+read-only) may talk to a remote.
 
 ## Known limitations
 
-- A push that failed is retried at the next cycle (or the next start with
-  `auto_push` on), not on a timer.
+- A push that failed because of the network or a timeout is retried after 1, 5,
+  15 and then every 30 minutes (six retries); other failures (rejected, auth,
+  behind upstream) are not retried until the next cycle or restart.
 - Configuration changes require a restart.
 - If the process dies between creating a commit and recording it, that commit is
   left unrecorded. GitPilot will never push such a commit.

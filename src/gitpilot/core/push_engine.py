@@ -49,6 +49,8 @@ _NO_PROMPT_ENV = {
     "GCM_INTERACTIVE": "never",
 }
 
+NO_PROMPT_ENV = _NO_PROMPT_ENV  # public alias for read-only probes (gitpilot check)
+
 _URL_CREDENTIALS = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@'\"]+@")
 
 

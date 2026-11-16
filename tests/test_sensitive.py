@@ -32,6 +32,11 @@ from gitpilot.git import is_sensitive_path
         "terraform.tfstate",
         "prod.tfvars",
         "deploy/private.key",
+        "src/database/database.sqlite",
+        "data/app.db",
+        "data/app.sqlite3",
+        "data/app.db-wal",
+        "DATA/APP.DB",
     ],
 )
 def test_sensitive(path: str) -> None:

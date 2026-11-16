@@ -364,7 +364,22 @@ def test_start_runs_until_stopped_and_restores_signal_handlers(
     before = signal.getsignal(signal.SIGTERM)
     cli._build_service = build  # type: ignore[assignment]
     try:
-        killer = threading.Timer(1.0, lambda: os.kill(os.getpid(), signal.SIGTERM))
+        # Never signal on a timer: if `start` has not installed its handler yet,
+        # SIGTERM would kill the whole test run. Wait for the handler instead.
+        def signal_when_ready() -> None:
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
+                if (
+                    signal.getsignal(signal.SIGTERM) != before
+                    and holder
+                    and log_file_path(state).exists()
+                    and "GitPilot started" in log_file_path(state).read_text()
+                ):
+                    os.kill(os.getpid(), signal.SIGTERM)
+                    return
+                time.sleep(0.05)
+
+        killer = threading.Thread(target=signal_when_ready, daemon=True)
         killer.start()
         result = runner.invoke(app, ["start", *opts])
         killer.join()
@@ -475,3 +490,27 @@ def test_profile_does_not_touch_the_repository(
     before = git(repo, "status", "--porcelain=v2").stdout
     runner.invoke(app, ["profile", "proj", "--config", opts[1]])
     assert git(repo, "status", "--porcelain=v2").stdout == before
+
+
+def test_start_error_names_the_config_and_the_one_being_shadowed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: Path, repo: Path
+) -> None:
+    home = tmp_path / "home"
+    user_config = home / ".config" / "gitpilot" / "projects.yaml"
+    user_config.parent.mkdir(parents=True)
+    save_config(
+        AppConfig(projects=[ProjectConfig(name="proj", path=repo)]), user_config
+    )
+    work = tmp_path / "work"
+    (work / "config").mkdir(parents=True)
+    (work / "config" / "projects.yaml").write_text("projects: []\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("GITPILOT_CONFIG", raising=False)
+    monkeypatch.chdir(work)
+    result = runner.invoke(app, ["start", "--state-dir", str(state)])
+    output = "".join(result.output.split())  # undo terminal wrapping
+    assert result.exit_code == 1
+    assert "noenabledprojects" in output
+    assert str(work / "config" / "projects.yaml") in output
+    assert str(user_config) in output
+    assert "GITPILOT_CONFIG" in output

@@ -154,6 +154,9 @@ def _comments_target(files: list[FileDiff]) -> str:
     return f"comments in {shown}" + (f" and {more} more" if more > 0 else "")
 
 
+PLACEHOLDERS = frozenset({".gitkeep", ".keep"})
+
+
 def _file_targets(f: FileDiff) -> list[str]:
     """The most specific names for what changed in one source file."""
     if is_stylesheet(f.path):
@@ -199,7 +202,23 @@ class RuleBasedGenerator:
 
         categories = {f.path: categorize(f.path) for f in summary.files}
         source = [f for f in summary.files if categories[f.path] is FileCategory.SOURCE]
-        if source:
+        # Placeholders (.gitkeep) say nothing about the change; name the rest.
+        meaningful = [
+            f for f in source if f.path.rsplit("/", 1)[-1] not in PLACEHOLDERS
+        ]
+        placeholder_only = bool(source) and not meaningful
+        source = meaningful or source
+        if placeholder_only:
+            added = all(f.status in _NEW for f in source)
+            decision = _Decision(
+                CommitType.CHORE,
+                Confidence.HIGH,
+                "add" if added else "update",
+                _dedupe([PurePosixPath(f.path).name for f in source]),
+                ["only placeholder files changed"],
+            )
+            primary = source
+        elif source:
             decision = self._decide_source(source)
             primary = source
         else:
@@ -300,7 +319,17 @@ class RuleBasedGenerator:
                     specific,
                     ["added lines mention performance work"],
                 )
+            added_total = sum(f.added or 0 for f in modified)
+            removed_total = sum(f.removed or 0 for f in modified)
             names = self._new_public_definitions(modified)
+            if removed_total >= 30 and removed_total >= 3 * added_total:
+                return _Decision(
+                    CommitType.REFACTOR,
+                    Confidence.MEDIUM,
+                    "simplify",
+                    names or specific,
+                    ["the change mostly removes code"],
+                )
             if names:
                 return _Decision(
                     CommitType.FEAT,
