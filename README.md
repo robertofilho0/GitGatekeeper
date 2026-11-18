@@ -170,6 +170,23 @@ projects:
   folders such as `Models/`, `Actions/`), GitPilot falls back to broad areas:
   database, code, tests, docs, config. A single group means one commit.
 
+### End-of-day commit
+
+Once a day, at `daily_commit_time` (local time, default `23:55` so the commit
+still lands on the day it is for), GitPilot looks at every project and runs the
+normal commit cycle for those that:
+
+- have pending changes,
+- were worked on today (activity seen while GitPilot ran, or a changed file
+  written today),
+- have no GitPilot commit yet today,
+- are not on a protected branch.
+
+Everything else applies as always: split commits, the file limit, the secret
+scan and `auto_push`. It is on by default; set `daily_commit: false` globally or
+per project to turn it off. The running service reads the config once at start,
+so restart it after changing these settings.
+
 ### Secret scan and false positives
 
 Before every commit GitPilot scans the added lines. Well-known token formats

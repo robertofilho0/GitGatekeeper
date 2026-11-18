@@ -12,6 +12,9 @@ MODULE_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 
 
 DEFAULT_PROTECTED_BRANCHES = ("main", "master")
+# Shortly before midnight, so the commit still lands on the day it is for.
+DEFAULT_DAILY_COMMIT_TIME = "23:55"
+_CLOCK_TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 
 def _clean_branch_patterns(value: list[str]) -> list[str]:
@@ -36,6 +39,7 @@ class ProjectConfig(BaseModel):
     protected_branches: list[str] | None = None
     split_commits: bool | None = None
     max_files_per_commit: int | None = Field(default=None, ge=1, le=2000)
+    daily_commit: bool | None = None
     # Optional hand-made map of the project's modules: name -> paths (a folder
     # prefix like "src/billing" or a glob like "app/**/*Invoice*.php"). It
     # refines what GitPilot detects on its own; leave it out to rely on that.
@@ -122,12 +126,24 @@ class AppConfig(BaseModel):
     split_commits: bool = True
     # Safety valve: a cycle with more changed files than this commits nothing.
     max_files_per_commit: int = Field(default=50, ge=1, le=2000)
+    # Once a day, at ``daily_commit_time`` (local time), commit the projects
+    # you worked on today that have pending changes but no commit yet today.
+    daily_commit: bool = True
+    daily_commit_time: str = DEFAULT_DAILY_COMMIT_TIME
     projects: list[ProjectConfig] = Field(default_factory=list)
 
     @field_validator("protected_branches")
     @classmethod
     def _check_protected(cls, value: list[str]) -> list[str]:
         return _clean_branch_patterns(value)
+
+    @field_validator("daily_commit_time")
+    @classmethod
+    def _check_daily_time(cls, value: str) -> str:
+        value = value.strip()
+        if not _CLOCK_TIME.match(value):
+            raise ValueError("daily_commit_time must look like HH:MM (24-hour)")
+        return value
 
     @model_validator(mode="after")
     def _reject_duplicates(self) -> AppConfig:
@@ -172,3 +188,9 @@ class AppConfig(BaseModel):
         if project.max_files_per_commit is not None:
             return project.max_files_per_commit
         return self.max_files_per_commit
+
+    def effective_daily_commit(self, project: ProjectConfig) -> bool:
+        """Return whether the end-of-day commit is on for ``project``."""
+        if project.daily_commit is not None:
+            return project.daily_commit
+        return self.daily_commit

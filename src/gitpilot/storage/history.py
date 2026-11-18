@@ -211,6 +211,15 @@ class HistoryStore:
             )
             return [_event(row) for row in rows]
 
+    def has_commit_since(self, project: str, since: datetime) -> bool:
+        """True if GitPilot recorded a commit for ``project`` at or after ``since``."""
+        with self._db.connection() as connection:
+            row = connection.execute(
+                "SELECT 1 FROM commits WHERE project = ? AND created_at >= ? LIMIT 1",
+                (project, _stamp(lambda: since)),
+            ).fetchone()
+        return row is not None
+
     def last_commit(self, project: str) -> CommitRecord | None:
         found = self.recent_commits(project, 1)
         return found[0] if found else None

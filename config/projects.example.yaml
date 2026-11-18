@@ -20,6 +20,12 @@ split_commits: true
 # (a sign something unexpected changed). Override it per project.
 max_files_per_commit: 50
 
+# End-of-day commit: once a day, at this local time, projects you worked on
+# today that have pending changes but no commit yet today get one (never on a
+# protected branch). Set daily_commit: false to turn it off, or per project.
+daily_commit: true
+daily_commit_time: "23:55"
+
 projects:
   - name: my-project
     path: /home/you/projects/my-project

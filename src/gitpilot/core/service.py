@@ -22,9 +22,10 @@ import logging
 import os
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from datetime import time as clock_time
 from fnmatch import fnmatchcase
 from pathlib import Path
 
@@ -39,7 +40,11 @@ from gitpilot.core.detector import InactivityDetector
 from gitpilot.core.grouping import group_paths
 from gitpilot.core.inactivity import thresholds_from_config
 from gitpilot.core.instance import InstanceLock
-from gitpilot.core.monitor import MonitoredProject, RepositoryMonitor
+from gitpilot.core.monitor import (
+    MonitoredProject,
+    ProjectActivity,
+    RepositoryMonitor,
+)
 from gitpilot.core.push_engine import (
     PushEngine,
     PushOutcome,
@@ -47,6 +52,7 @@ from gitpilot.core.push_engine import (
     PushResult,
 )
 from gitpilot.git.analyzer import analyze_repository
+from gitpilot.git.models import FileStatus
 from gitpilot.git.repository import GitError
 from gitpilot.intelligence import RuleBasedGenerator
 from gitpilot.intelligence.profile import detect_profile
@@ -72,6 +78,22 @@ TRANSIENT_PUSH_REASONS = frozenset({PushReason.NETWORK, PushReason.TIMEOUT})
 
 class ServiceError(Exception):
     """The service cannot start (nothing to monitor, history unavailable...)."""
+
+
+def _local_now() -> datetime:
+    return datetime.now().astimezone()
+
+
+def _modified_since(root: Path, files: tuple[FileStatus, ...], since: datetime) -> bool:
+    """True if any pending file was written at or after ``since``."""
+    cutoff = since.timestamp()
+    for item in files:
+        try:
+            if (root / item.path).stat().st_mtime >= cutoff:
+                return True
+        except OSError:
+            continue  # deleted files carry no timestamp
+    return False
 
 
 def history_path(state_dir: Path) -> Path:
@@ -104,8 +126,10 @@ class GitPilotService:
         max_wait: float = 10.0,
         status_interval: float = DEFAULT_STATUS_INTERVAL_SECONDS,
         retry_delays: tuple[float, ...] = DEFAULT_RETRY_DELAYS,
+        clock: Callable[[], datetime] = _local_now,
     ) -> None:
         self._config = config
+        self._clock = clock
         self._state_dir = state_dir
         self._projects: dict[str, ProjectConfig] = {
             p.name: p for p in config.projects if p.enabled
@@ -148,6 +172,10 @@ class GitPilotService:
         self._retry_running: set[str] = set()
         self._retry_threads: list[threading.Thread] = []
 
+        self._touched: dict[str, date] = {}  # project -> last day we saw activity
+        self._daily_done: date | None = None
+        self._daily_thread: threading.Thread | None = None
+
         self._stop = threading.Event()
         self._started_at: datetime | None = None
         self._monitor: RepositoryMonitor | None = None
@@ -169,6 +197,7 @@ class GitPilotService:
                 while not self._stop.wait(self._status_interval):
                     self._write_status()
                     self._start_due_retries()
+                    self._start_daily_commit()
             finally:
                 self._shutdown()
 
@@ -177,9 +206,14 @@ class GitPilotService:
             {n: t for n, t in self._thresholds.items() if n in self._projects},
             self.process,
         )
+
+        def on_activity(activity: ProjectActivity) -> None:
+            self._touched[activity.project] = self._clock().date()
+            detector.handle_activity(activity)
+
         monitor = RepositoryMonitor(
             [MonitoredProject(p.name, p.path) for p in self._projects.values()],
-            detector.handle_activity,
+            on_activity,
             debounce=self._debounce,
             max_wait=self._max_wait,
         )
@@ -209,6 +243,8 @@ class GitPilotService:
         self._monitor = self._detector = None
         for thread in list(self._retry_threads):
             thread.join(timeout=5.0)
+        if self._daily_thread is not None:
+            self._daily_thread.join(timeout=5.0)
         with contextlib.suppress(OSError):
             status_path(self._state_dir).unlink()
         logger.info("GitPilot stopped")
@@ -353,6 +389,82 @@ class GitPilotService:
         finally:
             with self._retry_lock:
                 self._retry_running.discard(name)
+
+    # -- end-of-day commit --------------------------------------------------------
+    def daily_commit_due(self, now: datetime) -> bool:
+        """True once per local day, from ``daily_commit_time`` onwards."""
+        if not any(
+            self._config.effective_daily_commit(p) for p in self._projects.values()
+        ):
+            return False
+        if self._daily_done == now.date():
+            return False
+        hour, minute = map(int, self._config.daily_commit_time.split(":"))
+        return now.time() >= clock_time(hour, minute)
+
+    def _start_daily_commit(self) -> None:
+        now = self._clock()
+        thread = self._daily_thread
+        if (thread is not None and thread.is_alive()) or not self.daily_commit_due(now):
+            return
+        self._daily_done = now.date()
+        thread = threading.Thread(
+            target=self._daily_guarded,
+            args=(now,),
+            name="gitpilot-daily-commit",
+            daemon=True,
+        )
+        self._daily_thread = thread
+        thread.start()
+
+    def _daily_guarded(self, now: datetime) -> None:
+        try:
+            self.run_daily_commit(now)
+        except Exception:
+            logger.exception("the end-of-day commit crashed")
+
+    def run_daily_commit(self, now: datetime) -> list[str]:
+        """Commit the projects worked on today that got no commit today.
+
+        Goes through the normal cycle, so protected branches, the file limit,
+        the secret scan and ``auto_push`` apply exactly as always. Returns the
+        names of the projects it ran a cycle for.
+        """
+        day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        ran: list[str] = []
+        for name, project in self._projects.items():
+            if self._stop.is_set():
+                break
+            try:
+                if not self._daily_candidate(name, project, day_start):
+                    continue
+                logger.info("end-of-day commit: running the cycle for %s", name)
+                self.process(name)
+                ran.append(name)
+            except Exception:
+                logger.exception("end-of-day commit for %s failed", name)
+        return ran
+
+    def _daily_candidate(
+        self, name: str, project: ProjectConfig, day_start: datetime
+    ) -> bool:
+        if not self._config.effective_daily_commit(project):
+            return False
+        if self._store.has_commit_since(name, day_start):
+            return False  # already has a commit today
+        try:
+            snapshot = analyze_repository(project.path)
+        except GitError as exc:
+            logger.error("end-of-day scan of %s failed: %s", name, exc)
+            return False
+        if not snapshot.files:
+            return False
+        if self._is_protected(project.path, snapshot.branch.name):
+            logger.info("end-of-day: %s is on a protected branch; skipped", name)
+            return False
+        return self._touched.get(name) == day_start.date() or _modified_since(
+            project.path, snapshot.files, day_start
+        )
 
     # -- status file (read by `gitpilot status`) ---
     def _write_status(self) -> None:
