@@ -389,7 +389,8 @@ class RuleBasedGenerator:
         elif winner is FileCategory.DOCS and (
             headings := _dedupe([h for f in group for h in self._headings(f)])
         ):
-            targets, suffix, verb = headings, " section", "document"
+            targets, verb = headings, "document"
+            suffix = " sections"
         else:
             targets = _dedupe([PurePosixPath(f.path).name for f in group])
             suffix = ""
@@ -456,7 +457,10 @@ class RuleBasedGenerator:
                     if len(names) == 1
                     else f"{', '.join(names)} and {rest} more"
                 )
-            candidate = f"{decision.verb} {phrase}{decision.suffix}"
+            suffix = decision.suffix
+            if suffix == " sections" and len(names) == 1 and rest <= 1:
+                suffix = " section"  # "A", or "A and 1 more section"
+            candidate = f"{decision.verb} {phrase}{suffix}"
             if len(candidate) <= budget:
                 return candidate
 

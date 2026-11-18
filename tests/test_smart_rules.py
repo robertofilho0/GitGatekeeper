@@ -99,7 +99,30 @@ def test_modified_docs_name_the_sections() -> None:
         )
     )
     assert m.type is CommitType.DOCS
-    assert m.header == "docs: document Testes and Calendário de constância section"
+    assert m.header == "docs: document Testes and Calendário de constância sections"
+
+
+def test_docs_suffix_agrees_with_the_number_of_sections() -> None:
+    one = gen(fd("README.md", M, add=["## Testes"], rem=["x"]))
+    assert one.header == "docs: document Testes section"
+    many = gen(
+        fd("README.md", M, add=[f"## S{i}" for i in range(6)], rem=["x"]),
+    )
+    assert many.header.endswith(" more sections")
+    assert " 1 more sections" not in many.header
+
+
+def test_composer_manifest_and_lock_are_a_build_change_not_a_refactor() -> None:
+    lock = fd(
+        "api/composer.lock",
+        M,
+        add=["a"] * 5,
+        rem=[f"line {i}" for i in range(80)],
+    )
+    manifest = fd("api/composer.json", M, add=['"x": 1'], rem=['"y": 2'])
+    m = gen(manifest, lock)
+    assert m.type is CommitType.BUILD
+    assert m.header.startswith("build")
 
 
 def test_new_docs_and_title_only_changes_stay_plain() -> None:
