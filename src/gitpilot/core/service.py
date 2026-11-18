@@ -133,6 +133,8 @@ class GitPilotService:
             generator_for=self._generator_for,
             is_protected=self._is_protected,
             grouper_for=self._grouper_for,
+            max_files_for=self._max_files_for,
+            secret_allow_for=self._secret_allow_for,
         )
         self._push_engine = push_engine or PushEngine(
             lock_dir=locks,
@@ -249,6 +251,16 @@ class GitPilotService:
         else:
             patterns = self._config.effective_protected_branches(project)
         return any(fnmatchcase(branch, pattern) for pattern in patterns)
+
+    def _secret_allow_for(self, root: Path) -> list[str]:
+        project = self._project_for(root)
+        return list(project.secret_scan_allow) if project else []
+
+    def _max_files_for(self, root: Path) -> int:
+        project = self._project_for(root)
+        if project is None:
+            return self._config.max_files_per_commit
+        return self._config.effective_max_files(project)
 
     def _grouper_for(self, root: Path) -> Grouper | None:
         project = self._project_for(root)

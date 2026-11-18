@@ -35,10 +35,14 @@ class ProjectConfig(BaseModel):
     # ``None`` means "use the global value".
     protected_branches: list[str] | None = None
     split_commits: bool | None = None
+    max_files_per_commit: int | None = Field(default=None, ge=1, le=2000)
     # Optional hand-made map of the project's modules: name -> paths (a folder
     # prefix like "src/billing" or a glob like "app/**/*Invoice*.php"). It
     # refines what GitPilot detects on its own; leave it out to rely on that.
     modules: dict[str, list[str]] = Field(default_factory=dict)
+    # Paths (globs, or "dir/") where `password = "..."`-style lines are known to
+    # be examples or test values. Only that one heuristic is relaxed there.
+    secret_scan_allow: list[str] = Field(default_factory=list)
 
     @field_validator("modules")
     @classmethod
@@ -63,6 +67,21 @@ class ProjectConfig(BaseModel):
                     )
                 checked.append(pattern)
             cleaned[name] = checked
+        return cleaned
+
+    @field_validator("secret_scan_allow")
+    @classmethod
+    def _check_allow(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for pattern in value:
+            pattern = pattern.strip()
+            parts = pattern.split("/")
+            if not pattern or pattern.startswith("/") or ".." in parts:
+                raise ValueError(
+                    "secret_scan_allow paths must be relative to the repository "
+                    f"and must not contain '..': {pattern!r}"
+                )
+            cleaned.append(pattern)
         return cleaned
 
     @field_validator("protected_branches")
@@ -101,6 +120,8 @@ class AppConfig(BaseModel):
     )
     # One commit per module/docs/config group instead of a single commit.
     split_commits: bool = True
+    # Safety valve: a cycle with more changed files than this commits nothing.
+    max_files_per_commit: int = Field(default=50, ge=1, le=2000)
     projects: list[ProjectConfig] = Field(default_factory=list)
 
     @field_validator("protected_branches")
@@ -145,3 +166,9 @@ class AppConfig(BaseModel):
         if project.split_commits is not None:
             return project.split_commits
         return self.split_commits
+
+    def effective_max_files(self, project: ProjectConfig) -> int:
+        """Return the file limit per cycle for ``project``."""
+        if project.max_files_per_commit is not None:
+            return project.max_files_per_commit
+        return self.max_files_per_commit

@@ -87,3 +87,29 @@ def test_assignment_value_never_in_finding() -> None:
 
 def test_accepts_any_iterable() -> None:
     assert [f.rule for f in scan_lines("a", iter([PEM]))] == ["private-key"]
+
+
+def test_findings_say_where_to_look_but_never_what_matched() -> None:
+    lines = ["a = 1", "b = 2", f"k = '{AWS}'"]
+    (finding,) = scan_lines("src/app.py", lines, numbers=[10, 11, 12])
+    assert (finding.path, finding.line, finding.rule) == (
+        "src/app.py",
+        12,
+        "aws-access-key",
+    )
+    assert finding.describe() == "src/app.py:12 (aws-access-key)"
+    assert AWS not in repr(finding) and AWS not in finding.describe()
+
+
+def test_without_line_numbers_the_finding_still_names_the_file() -> None:
+    (finding,) = scan_lines("a.py", [f"k = '{AWS}'"])
+    assert finding.line is None and finding.describe() == "a.py (aws-access-key)"
+
+
+def test_allow_hardcoded_only_relaxes_the_assignment_heuristic() -> None:
+    assignment = ['password = "Tr0ub4dor&3xyz"']
+    assert [f.rule for f in scan_lines("a", assignment)] == ["hardcoded-secret"]
+    assert scan_lines("a", assignment, allow_hardcoded=True) == []
+    strong = [f"k = '{AWS}'", 'x = "postgres://user:hunter2pass@db.example/app"']
+    rules = {f.rule for f in scan_lines("a", strong, allow_hardcoded=True)}
+    assert rules == {"aws-access-key", "credentials-in-url"}

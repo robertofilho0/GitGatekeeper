@@ -16,6 +16,10 @@ protected_branches: [main, master]
 # One commit per module / docs / config group instead of a single commit.
 split_commits: true
 
+# Safety valve: a cycle with more changed files than this commits nothing
+# (a sign something unexpected changed). Override it per project.
+max_files_per_commit: 50
+
 projects:
   - name: my-project
     path: /home/you/projects/my-project

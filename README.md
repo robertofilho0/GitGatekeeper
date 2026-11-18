@@ -140,11 +140,13 @@ projects:
 ```yaml
 protected_branches: [main, master]   # default; names or globs ("release/*")
 split_commits: true                  # default
+max_files_per_commit: 50             # default; a cycle with more files commits nothing
 projects:
   - name: my-project
     path: /home/you/projects/my-project
     protected_branches: [main, "release/*"]   # per-project override
     split_commits: false
+    max_files_per_commit: 150          # per-project override (1-2000)
 ```
 
 - **Protected branches.** GitPilot never commits on a protected branch, and
@@ -161,6 +163,29 @@ projects:
   next time. When there would be more than six groups (typical of layered
   folders such as `Models/`, `Actions/`), GitPilot falls back to broad areas:
   database, code, tests, docs, config. A single group means one commit.
+
+### Secret scan and false positives
+
+Before every commit GitPilot scans the added lines. Well-known token formats
+(AWS, GitHub, Slack, private keys, URLs with passwords) and secret-looking file
+names always stop the cycle, and so does a hard-coded `password = "..."`-style
+assignment. The log says where to look (`path:line (rule)`), never the value.
+
+If a file legitimately holds example or test values (a README with a `curl`
+sample, a test factory), list it for that project:
+
+```yaml
+projects:
+  - name: my-project
+    path: /home/you/projects/my-project
+    secret_scan_allow:
+      - README.md
+      - "api/*/Factories/*.php"
+      - tests/                 # a trailing slash means "everything below"
+```
+
+This relaxes only the `password = "..."` heuristic in those files. Real token
+formats, credentials in URLs and sensitive file names are still checked there.
 
 You rarely need to edit it by hand: `gitpilot add <path>` registers a repository.
 Keep your real `config/projects.yaml` out of version control.

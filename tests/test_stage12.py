@@ -290,3 +290,131 @@ def test_service_split_can_be_disabled(repo: Path, tmp_path: Path) -> None:
     report = make(repo, tmp_path, split_commits=False).process("p")
     assert len(report.commits) == 1
     assert count(repo) == 2
+
+
+# -- per-project file limit ------------------------------------------------------
+def test_limit_can_be_raised_per_repository(repo: Path, tmp_path: Path) -> None:
+    for i in range(8):
+        write(repo, f"f{i}.txt", f"{i}\n")
+    refused = engine(tmp_path, max_files=5).run(repo)
+    assert refused.reason is Reason.TOO_MANY_FILES
+    allowed = engine(tmp_path, max_files=5, max_files_for=lambda root: 10).run(repo)
+    assert allowed.outcome is Outcome.COMMITTED
+
+
+def test_a_broken_limit_lookup_keeps_the_default_guard(
+    repo: Path, tmp_path: Path
+) -> None:
+    for i in range(8):
+        write(repo, f"f{i}.txt", f"{i}\n")
+
+    def broken(root: Path) -> int:
+        raise RuntimeError("boom")
+
+    result = engine(tmp_path, max_files=5, max_files_for=broken).run(repo)
+    assert result.reason is Reason.TOO_MANY_FILES
+
+
+def test_service_uses_the_project_limit_and_splits_within_it(
+    repo: Path, tmp_path: Path
+) -> None:
+    git(repo, "checkout", "-q", "-b", "feat/x")
+    for i in range(6):
+        write(repo, f"src/m{i % 2}/f{i}.py", f"x = {i}\n")
+    service = make(repo, tmp_path, max_files_per_commit=3)
+    assert service.process("p").commit.reason is Reason.TOO_MANY_FILES
+    config = AppConfig(
+        projects=[ProjectConfig(name="p", path=repo, max_files_per_commit=10)],
+        protected_branches=[],
+    )
+    from gitpilot.core.service import GitPilotService
+
+    report = GitPilotService(config, state_dir=tmp_path / "s2").process("p")
+    assert report.commit.outcome is Outcome.COMMITTED
+
+
+def test_limit_setting_is_validated() -> None:
+    with pytest.raises(ValueError):
+        AppConfig(max_files_per_commit=0)
+    with pytest.raises(ValueError):
+        ProjectConfig(name="x", path=Path("/tmp"), max_files_per_commit=5000)
+
+
+def test_secret_abort_names_file_and_line_without_the_value(
+    repo: Path, tmp_path: Path
+) -> None:
+    key = "AK" + "IA" + "ABCDEFGHIJKLMNOP"
+    write(repo, "src/conf.py", f"a = 1\nb = 2\nkey = '{key}'\n")
+    write(repo, "other.txt", "fine\n")
+    result = engine(tmp_path).run(repo)
+    assert result.reason is Reason.POSSIBLE_SECRET
+    assert "src/conf.py:3 (aws-access-key)" in result.detail
+    assert key not in result.detail
+    assert git(repo, "diff", "--cached", "--name-only").stdout == ""
+
+
+# -- secret_scan_allow ------------------------------------------------------------
+def test_allowed_path_may_hold_password_style_examples(
+    repo: Path, tmp_path: Path
+) -> None:
+    write(repo, "README.md", 'curl -d \'{"password":"analytical-engine-1843"}\'\n')
+    blocked = engine(tmp_path).run(repo)
+    assert blocked.reason is Reason.POSSIBLE_SECRET
+    allowed = engine(tmp_path, secret_allow_for=lambda root: ["README.md"]).run(repo)
+    assert allowed.outcome is Outcome.COMMITTED
+
+
+def test_allow_list_never_relaxes_real_token_formats(
+    repo: Path, tmp_path: Path
+) -> None:
+    key = "AK" + "IA" + "ABCDEFGHIJKLMNOP"
+    write(repo, "README.md", f"key = '{key}'\n")
+    result = engine(tmp_path, secret_allow_for=lambda root: ["README.md"]).run(repo)
+    assert result.reason is Reason.POSSIBLE_SECRET
+    assert "aws-access-key" in result.detail
+
+
+def test_allow_list_does_not_cover_other_files(repo: Path, tmp_path: Path) -> None:
+    write(repo, "src/conf.py", "password = 'Correct-Horse-Battery-9'\n")
+    result = engine(tmp_path, secret_allow_for=lambda root: ["README.md"]).run(repo)
+    assert result.reason is Reason.POSSIBLE_SECRET
+
+
+def test_allow_list_supports_globs_and_directories(repo: Path, tmp_path: Path) -> None:
+    write(
+        repo,
+        "api/Factories/UserFactory.php",
+        "const P = 'x'; $password = 'Correct-Horse-Battery-9';\n",
+    )
+    write(repo, "tests/fixtures/a.py", "password = 'Correct-Horse-Battery-9'\n")
+    allow = lambda root: ["api/*/Factories/*.php", "api/Factories/*.php", "tests/"]  # noqa: E731
+    result = engine(tmp_path, secret_allow_for=allow).run(repo)
+    assert result.outcome is Outcome.COMMITTED
+
+
+def test_broken_allow_lookup_keeps_the_scan_strict(repo: Path, tmp_path: Path) -> None:
+    write(repo, "README.md", "password = 'Correct-Horse-Battery-9'\n")
+
+    def broken(root: Path) -> list[str]:
+        raise RuntimeError("boom")
+
+    result = engine(tmp_path, secret_allow_for=broken).run(repo)
+    assert result.reason is Reason.POSSIBLE_SECRET
+
+
+def test_allow_setting_is_validated_and_reaches_the_service(
+    repo: Path, tmp_path: Path
+) -> None:
+    for bad in ("/etc/passwd", "../x", "  "):
+        with pytest.raises(ValueError):
+            ProjectConfig(name="x", path=Path("/tmp"), secret_scan_allow=[bad])
+    git(repo, "checkout", "-q", "-b", "feat/x")
+    write(repo, "README.md", "password = 'Correct-Horse-Battery-9'\n")
+    from gitpilot.core.service import GitPilotService
+
+    config = AppConfig(
+        projects=[ProjectConfig(name="p", path=repo, secret_scan_allow=["README.md"])],
+        protected_branches=[],
+    )
+    report = GitPilotService(config, state_dir=tmp_path / "s").process("p")
+    assert report.commit.outcome is Outcome.COMMITTED

@@ -25,9 +25,10 @@ from __future__ import annotations
 import hashlib
 import logging
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
@@ -165,6 +166,8 @@ class CommitEngine:
         dry_run: bool = False,
         is_protected: Callable[[Path, str], bool] | None = None,
         grouper_for: Callable[[Path], Grouper | None] | None = None,
+        max_files_for: Callable[[Path], int] | None = None,
+        secret_allow_for: Callable[[Path], Sequence[str]] | None = None,
     ) -> None:
         """
         ``lock_dir`` holds the per-repository lock files. ``is_duplicate`` is
@@ -188,6 +191,8 @@ class CommitEngine:
         self._dry_run = dry_run
         self._is_protected = is_protected
         self._grouper_for = grouper_for
+        self._max_files_for = max_files_for
+        self._secret_allow_for = secret_allow_for
 
     def _pick_generator(self, root: Path) -> MessageGenerator | None:
         if self._generator_for is None:
@@ -259,7 +264,7 @@ class CommitEngine:
         if snapshot.blockers or self._protected(root, snapshot):
             return []
         selected = select_files(snapshot).selected
-        if not selected or len(selected) > self._max_files:
+        if not selected or len(selected) > self._limit(root):
             return []  # the plain cycle reports these cases
         try:
             grouper = self._grouper_for(root)
@@ -275,6 +280,24 @@ class CommitEngine:
             logger.warning("ignoring an inconsistent grouping for %s", root)
             return []
         return groups
+
+    def _secret_allow(self, root: Path) -> tuple[str, ...]:
+        if self._secret_allow_for is None:
+            return ()
+        try:
+            return tuple(self._secret_allow_for(root))
+        except Exception:  # a broken setting must not weaken the scan
+            logger.warning("secret allow list failed for %s", root, exc_info=True)
+            return ()
+
+    def _limit(self, root: Path) -> int:
+        """The file limit for ``root``: its own setting, else the engine's."""
+        if self._max_files_for is not None:
+            try:
+                return max(1, int(self._max_files_for(root)))
+            except Exception:  # a broken setting must not lift the guard
+                logger.warning("max_files lookup failed for %s", root, exc_info=True)
+        return self._max_files
 
     def _protected(self, root: Path, snapshot: RepositorySnapshot) -> str | None:
         name = snapshot.branch.name
@@ -321,13 +344,13 @@ class CommitEngine:
                 Reason.PROTECTED_BRANCH,
                 f"branch {protected!r} is protected; commit on another branch",
             )
-        if len(selection.selected) > self._max_files:
+        limit = self._limit(root)
+        if len(selection.selected) > limit:
             return self._result(
                 _Plan(root, skipped=selection.skipped),
                 Outcome.SKIPPED,
                 Reason.TOO_MANY_FILES,
-                f"{len(selection.selected)} files exceed the limit "
-                f"of {self._max_files}",
+                f"{len(selection.selected)} files exceed the limit of {limit}",
             )
 
         paths = tuple(f.path for f in selection.selected)
@@ -395,20 +418,19 @@ class CommitEngine:
                 "the user's staged changes were modified",
             )
 
-        summary = read_staged_diff(root, paths, max_content_files=self._max_files)
+        summary = read_staged_diff(root, paths, max_content_files=self._limit(root))
         if not summary.files:
             raise self._abort(
                 plan, Outcome.NOTHING_TO_COMMIT, Reason.NO_CHANGES, "nothing staged"
             )
 
-        findings, unverifiable = _inspect(summary)
+        findings, unverifiable = _inspect(summary, self._secret_allow(root))
         if findings:
-            rules = ", ".join(sorted({f.rule for f in findings}))
             raise self._abort(
                 plan,
                 Outcome.SKIPPED,
                 Reason.POSSIBLE_SECRET,
-                f"possible secret in staged changes ({rules})",
+                _describe_findings(findings),
                 findings=tuple(findings),
             )
         if unverifiable:
@@ -680,7 +702,16 @@ class CommitEngine:
         return True
 
 
-def _inspect(summary: DiffSummary) -> tuple[list[SecretFinding], list[str]]:
+def _allowed(path: str, patterns: Sequence[str]) -> bool:
+    return any(
+        fnmatchcase(path, p) or (p.endswith("/") and path.startswith(p))
+        for p in patterns
+    )
+
+
+def _inspect(
+    summary: DiffSummary, allow: Sequence[str] = ()
+) -> tuple[list[SecretFinding], list[str]]:
     """Scan added lines for secrets; list files whose content could not be read."""
     findings: list[SecretFinding] = []
     unverifiable: list[str] = []
@@ -694,8 +725,24 @@ def _inspect(summary: DiffSummary) -> tuple[list[SecretFinding], list[str]]:
         if not file.content_read or truncated:
             unverifiable.append(file.path)
             continue
-        findings.extend(scan_lines(file.path, file.added_lines))
+        findings.extend(
+            scan_lines(
+                file.path,
+                file.added_lines,
+                file.added_line_numbers,
+                allow_hardcoded=_allowed(file.path, allow),
+            )
+        )
     return findings, unverifiable
+
+
+def _describe_findings(findings: list[SecretFinding], limit: int = 4) -> str:
+    """Where to look (file:line and rule), never the matched text."""
+    ordered = sorted(findings, key=lambda f: (f.path, f.line or 0, f.rule))
+    shown = "; ".join(f.describe() for f in ordered[:limit])
+    more = len(ordered) - limit
+    suffix = f"; and {more} more" if more > 0 else ""
+    return f"possible secret in staged changes: {shown}{suffix}"
 
 
 def _nul_join(paths: tuple[str, ...]) -> str:

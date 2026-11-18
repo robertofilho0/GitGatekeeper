@@ -67,6 +67,8 @@ def save_config(config: AppConfig, path: Path) -> None:
     for project in data.get("projects", []):
         if not project.get("modules"):
             project.pop("modules", None)  # keep the file free of empty blocks
+        if not project.get("secret_scan_allow"):
+            project.pop("secret_scan_allow", None)
     text = yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
