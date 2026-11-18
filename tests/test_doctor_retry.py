@@ -243,3 +243,15 @@ def test_cli_check_offline_flag_is_accepted(repo: Path, tmp_path: Path) -> None:
     cfg.write_text(f"projects:\n  - name: p\n    path: {repo}\n")
     result = CliRunner().invoke(app, ["check", "--offline", "--config", str(cfg)])
     assert result.exit_code == 0, result.output
+
+
+def test_check_warns_when_pending_files_exceed_the_limit(repo: Path) -> None:
+    git(repo, "checkout", "-q", "-b", "feat/x")
+    for i in range(7):
+        write(repo, f"f{i}.txt", "x\n")
+    project = ProjectConfig(name="x", path=repo, max_files_per_commit=5)
+    items = check_project(AppConfig(projects=[project]), project)
+    assert any("exceed the limit of 5" in i.text for i in items)
+    raised = ProjectConfig(name="x", path=repo, max_files_per_commit=50)
+    ok_items = check_project(AppConfig(projects=[raised]), raised)
+    assert not any("exceed the limit" in i.text for i in ok_items)

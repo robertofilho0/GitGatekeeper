@@ -142,6 +142,19 @@ def check_project(
     else:
         checks.append(Check(Level.OK, f"branch {branch.name!r} is not protected"))
 
+    limit = config.effective_max_files(project)
+    pending = len(snapshot.files)
+    if pending > limit:
+        checks.append(
+            Check(
+                Level.WARN,
+                f"{pending} changed files exceed the limit of {limit} per cycle; "
+                "GitPilot will commit nothing here",
+                "commit in batches yourself, or raise `max_files_per_commit` "
+                "for this project in the config",
+            )
+        )
+
     if not config.effective_auto_push(project):
         checks.append(
             Check(
