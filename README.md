@@ -120,6 +120,12 @@ GitPilot reads one YAML file. It is found in this order:
 3. `./config/projects.yaml`
 4. `~/.config/gitpilot/projects.yaml`
 
+A `./config/projects.yaml` that has no enabled project (such as the template in
+a fresh checkout) is skipped while `~/.config/gitpilot/projects.yaml` exists, so
+running `gitpilot` from inside a checkout does not hide your real config. A
+local file that cannot be parsed is still used, so its error is shown.
+`gitpilot start` prints the file in use on its `Config:` line.
+
 See [`config/projects.example.yaml`](config/projects.example.yaml):
 
 ```yaml

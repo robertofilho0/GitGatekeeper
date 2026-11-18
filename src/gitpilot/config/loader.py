@@ -23,16 +23,30 @@ class ConfigError(Exception):
 def default_config_path() -> Path:
     """Resolve the config file location.
 
-    Order: ``$GITPILOT_CONFIG``, ``./config/projects.yaml`` if it exists,
-    otherwise ``~/.config/gitpilot/projects.yaml``.
+    Order: ``$GITPILOT_CONFIG``, ``./config/projects.yaml``, then
+    ``~/.config/gitpilot/projects.yaml``. A ``./config/projects.yaml`` that
+    watches nothing (the template of a checkout, say) never hides a real user
+    config: it is skipped while the user config exists. A local file that
+    cannot be parsed is still chosen, so its error is shown instead of hidden.
     """
     env_value = os.environ.get(CONFIG_ENV_VAR)
     if env_value:
         return Path(env_value).expanduser().resolve()
+    user = USER_CONFIG.expanduser()
     local = (Path.cwd() / LOCAL_CONFIG).resolve()
     if local.is_file():
+        if user.is_file() and not _watches_something(local):
+            return user
         return local
-    return USER_CONFIG.expanduser()
+    return user
+
+
+def _watches_something(path: Path) -> bool:
+    try:
+        config = load_config(path)
+    except ConfigError:
+        return True
+    return any(project.enabled for project in config.projects)
 
 
 def load_config(path: Path) -> AppConfig:

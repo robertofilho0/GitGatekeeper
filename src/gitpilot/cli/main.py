@@ -320,6 +320,13 @@ def start(
     To keep it running in the background, use a supervisor such as systemd.
     """
     state = _state(state_dir)
+    pid = _running_pid(state)
+    if pid is not None:
+        _fail(
+            "GitPilot is already running"
+            + (f" (pid {pid})" if pid else "")
+            + ". See it with `gitpilot status`; stop it with `gitpilot stop`."
+        )
     try:
         configure_logging(state, log_level, console=False)
     except (ValueError, OSError) as exc:

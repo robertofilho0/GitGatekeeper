@@ -110,8 +110,68 @@ def test_default_config_path_prefers_local_file(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.delenv(CONFIG_ENV_VAR, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     (tmp_path / "config").mkdir()
     local = tmp_path / "config" / "projects.yaml"
     local.write_text("projects: []\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     assert default_config_path() == local.resolve()
+
+
+def _local_and_user(tmp_path: Path, local_text: str) -> tuple[Path, Path]:
+    (tmp_path / "config").mkdir()
+    local = tmp_path / "config" / "projects.yaml"
+    local.write_text(local_text, encoding="utf-8")
+    user = tmp_path / "home" / ".config" / "gitpilot" / "projects.yaml"
+    user.parent.mkdir(parents=True)
+    user.write_text("projects: []\n", encoding="utf-8")
+    return local, user
+
+
+def test_empty_local_config_does_not_hide_the_user_config(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv(CONFIG_ENV_VAR, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    _local, user = _local_and_user(tmp_path, "projects: []\n")
+    monkeypatch.chdir(tmp_path)
+    assert default_config_path() == user
+
+
+def test_local_config_that_watches_a_project_wins(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv(CONFIG_ENV_VAR, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    repo = tmp_path / "r"
+    repo.mkdir()
+    local, _user = _local_and_user(
+        tmp_path, f"projects:\n  - name: r\n    path: {repo}\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    assert default_config_path() == local.resolve()
+
+
+def test_broken_local_config_is_still_chosen_so_its_error_shows(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv(CONFIG_ENV_VAR, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    local, _user = _local_and_user(tmp_path, "projects: [unclosed\n")
+    monkeypatch.chdir(tmp_path)
+    assert default_config_path() == local.resolve()
+
+
+def test_disabled_projects_do_not_count_as_watching(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv(CONFIG_ENV_VAR, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    repo = tmp_path / "r"
+    repo.mkdir()
+    _local, user = _local_and_user(
+        tmp_path,
+        f"projects:\n  - name: r\n    path: {repo}\n    enabled: false\n",
+    )
+    monkeypatch.chdir(tmp_path)
+    assert default_config_path() == user

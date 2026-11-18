@@ -347,6 +347,8 @@ def test_start_refuses_when_already_running(
         result = runner.invoke(app, ["start", *opts])
     assert result.exit_code == 1
     assert "already running" in result.output
+    assert "gitpilot stop" in result.output
+    assert "running (logs" not in result.output  # no banner before the refusal
 
 
 def test_start_runs_until_stopped_and_restores_signal_handlers(
@@ -501,16 +503,17 @@ def test_start_error_names_the_config_and_the_one_being_shadowed(
     save_config(
         AppConfig(projects=[ProjectConfig(name="proj", path=repo)]), user_config
     )
-    work = tmp_path / "work"
-    (work / "config").mkdir(parents=True)
-    (work / "config" / "projects.yaml").write_text("projects: []\n")
+    empty = tmp_path / "work" / "empty.yaml"
+    empty.parent.mkdir()
+    empty.write_text("projects: []\n")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("GITPILOT_CONFIG", raising=False)
-    monkeypatch.chdir(work)
-    result = runner.invoke(app, ["start", "--state-dir", str(state)])
+    result = runner.invoke(
+        app, ["start", "--state-dir", str(state), "--config", str(empty)]
+    )
     output = "".join(result.output.split())  # undo terminal wrapping
     assert result.exit_code == 1
     assert "noenabledprojects" in output
-    assert str(work / "config" / "projects.yaml") in output
+    assert str(empty) in output
     assert str(user_config) in output
     assert "GITPILOT_CONFIG" in output
