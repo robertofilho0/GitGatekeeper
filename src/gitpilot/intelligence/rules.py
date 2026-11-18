@@ -72,6 +72,7 @@ def _humanize(path: str, *, strip_test: bool = False) -> str:
     stem = PurePosixPath(path).stem or path
     if strip_test:
         stem = stem.removeprefix("test_").removesuffix("_test") or stem
+        stem = stem.removesuffix("Test") or stem  # PHP/Java/C#: InvoiceTest
     return stem.replace("_", " ").replace("-", " ")
 
 
@@ -458,8 +459,10 @@ class RuleBasedGenerator:
                     else f"{', '.join(names)} and {rest} more"
                 )
             suffix = decision.suffix
-            if suffix == " sections" and len(names) == 1 and rest <= 1:
-                suffix = " section"  # "A", or "A and 1 more section"
+            if suffix == " sections":
+                # "A", "A and 1 more section", "A, B and 1 more section"
+                if rest == 1 or (rest == 0 and len(names) == 1):
+                    suffix = " section"
             candidate = f"{decision.verb} {phrase}{suffix}"
             if len(candidate) <= budget:
                 return candidate

@@ -112,6 +112,27 @@ def test_docs_suffix_agrees_with_the_number_of_sections() -> None:
     assert " 1 more sections" not in many.header
 
 
+def test_one_remaining_section_is_singular() -> None:
+    names = ("Alpha section here", "Beta section here", "Gamma section here")
+    adds = [f"## {name}" for name in names]
+    m = gen(fd("README.md", M, add=adds, rem=["x"]))
+    assert m.header.endswith("and 1 more section"), m.header
+    assert "1 more sections" not in m.header
+
+
+def test_conf_files_are_config_and_keep_their_extension() -> None:
+    m = gen(fd("docker/nginx/default.conf", M, add=["listen 80;"], rem=["x"]))
+    assert m.type is CommitType.CHORE
+    assert "default.conf" in m.header
+
+
+def test_camel_case_test_names_do_not_repeat_the_word_test() -> None:
+    m = gen(fd("tests/Feature/InvoiceTest.php", M, add=["a"], rem=["b"]))
+    assert m.type is CommitType.TEST
+    assert "InvoiceTest" not in m.header
+    assert m.header.endswith("Invoice tests"), m.header
+
+
 def test_composer_manifest_and_lock_are_a_build_change_not_a_refactor() -> None:
     lock = fd(
         "api/composer.lock",

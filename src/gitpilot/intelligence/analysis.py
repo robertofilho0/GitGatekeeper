@@ -87,7 +87,18 @@ _DOC_STEMS = ("readme", "changelog", "license", "contributing", "authors", "noti
 _CONFIG_NAMES = frozenset(
     {".gitignore", ".gitattributes", ".editorconfig", ".pre-commit-config.yaml"}
 )
-_CONFIG_SUFFIXES = (".yaml", ".yml", ".toml", ".ini", ".cfg", ".json")
+_CONFIG_SUFFIXES = (
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".ini",
+    ".cfg",
+    ".json",
+    ".conf",
+    ".cnf",
+    ".properties",
+    ".service",
+)
 
 
 def categorize(path: str) -> FileCategory:
