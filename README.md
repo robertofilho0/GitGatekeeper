@@ -187,6 +187,12 @@ scan and `auto_push`. It is on by default; set `daily_commit: false` globally or
 per project to turn it off. The running service reads the config once at start,
 so restart it after changing these settings.
 
+### Conflict markers
+
+A file whose staged lines contain a `<<<<<<<` ... `>>>>>>>` block is never
+committed (`blocked`, with `path:line`): that is an unresolved merge or stash
+conflict. Resolve the file and the next cycle commits it.
+
 ### Secret scan and false positives
 
 Before every commit GitPilot scans the added lines. Well-known token formats
@@ -209,6 +215,18 @@ projects:
 
 This relaxes only the `password = "..."` heuristic in those files. Real token
 formats, credentials in URLs and sensitive file names are still checked there.
+
+Only the first 2000 added lines of a file are scanned, and a file longer than
+that is not committed (`unverifiable-content`). Generated dependency lockfiles
+(`package-lock.json`, `composer.lock`, `yarn.lock`, `Cargo.lock`...) are the
+exception: what can be read is still scanned, and the rest is let through.
+
+URLs with credentials are judged on their own. These never count as secrets:
+a placeholder or stock password (`password`, `postgres`, `changeme`, `${TOKEN}`,
+`<password>`...) and, inside `.env.example`-style templates only, a password on
+a local host (`localhost`, `127.0.0.1`, `host.docker.internal` or a bare service
+name such as `db`). A real-looking password on a public host stops the cycle
+anywhere, templates included.
 
 You rarely need to edit it by hand: `gitpilot add <path>` registers a repository.
 Keep your real `config/projects.yaml` out of version control.

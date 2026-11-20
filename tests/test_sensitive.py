@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from gitpilot.git import is_sensitive_path
+from gitpilot.git.sensitive import is_lockfile
 
 
 @pytest.mark.parametrize(
@@ -62,3 +63,24 @@ def test_sensitive(path: str) -> None:
 )
 def test_not_sensitive(path: str) -> None:
     assert not is_sensitive_path(path)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "package-lock.json",
+        "web/yarn.lock",
+        "api/composer.lock",
+        "Cargo.lock",
+        "a/GO.SUM",
+    ],
+)
+def test_lockfiles_are_recognized(path: str) -> None:
+    assert is_lockfile(path)
+
+
+@pytest.mark.parametrize(
+    "path", ["package.json", "lock.py", "data.json", "composer.json"]
+)
+def test_other_files_are_not_lockfiles(path: str) -> None:
+    assert not is_lockfile(path)

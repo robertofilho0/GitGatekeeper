@@ -392,6 +392,82 @@ def test_content_that_cannot_be_inspected_is_not_committed(
     assert staged(repo) == [] and commit_count(repo) == 1
 
 
+def _lock_lines(count: int, extra: dict[int, str] | None = None) -> str:
+    extra = extra or {}
+    return "".join(
+        extra.get(i, f'  "resolved": "https://registry.npmjs.org/p{i}/-/p{i}.tgz",')
+        + "\n"
+        for i in range(count)
+    )
+
+
+def test_a_huge_lockfile_is_committed_not_blocked(
+    repo: Path, engine: EngineFactory
+) -> None:
+    write(repo, "web/package-lock.json", _lock_lines(2500))
+    assert_committed(engine().run(repo))
+
+
+def test_a_lockfile_is_still_scanned_for_what_can_be_read(
+    repo: Path, engine: EngineFactory
+) -> None:
+    leak = "https://deploy:ghp_a1b2c3d4e5f6@registry.company.net/x.tgz"
+    write(repo, "web/package-lock.json", _lock_lines(2500, {10: leak}))
+    result = engine().run(repo)
+    assert (result.outcome, result.reason) == (Outcome.SKIPPED, Reason.POSSIBLE_SECRET)
+    assert [(f.path, f.rule, f.line) for f in result.findings] == [
+        ("web/package-lock.json", "credentials-in-url", 11)
+    ]
+
+
+def test_only_lockfiles_get_that_pass(repo: Path, engine: EngineFactory) -> None:
+    write(repo, "web/data.json", _lock_lines(2500))
+    result = engine().run(repo)
+    assert (result.outcome, result.reason) == (
+        Outcome.SKIPPED,
+        Reason.UNVERIFIABLE_CONTENT,
+    )
+
+
+MARKED = (
+    "intro\n<<<<<<< Updated upstream\nours\n=======\ntheirs\n"
+    ">>>>>>> Stashed changes\noutro\n"
+)
+
+
+def test_a_file_with_conflict_markers_is_never_committed(
+    repo: Path, engine: EngineFactory
+) -> None:
+    write(repo, "README.md", MARKED)
+    before = commit_count(repo)
+    result = engine().run(repo)
+    assert (result.outcome, result.reason) == (Outcome.SKIPPED, Reason.BLOCKED)
+    assert "README.md:2" in result.detail
+    assert staged(repo) == [] and commit_count(repo) == before
+
+
+def test_a_lone_separator_line_is_not_a_conflict(
+    repo: Path, engine: EngineFactory
+) -> None:
+    write(repo, "doc.rst", "Title\n=======\n\ntext\n")
+    write(repo, "a.py", "x = '<<<<<<< not at the line start'\n")
+    assert_committed(engine().run(repo))
+
+
+def test_markers_need_exactly_seven_characters(
+    repo: Path, engine: EngineFactory
+) -> None:
+    write(repo, "cheat.sh", "cat <<< hello\n<<<<<< six\ntext\n>>>>>>> seven\n")
+    assert_committed(engine().run(repo))
+
+
+def test_an_opening_marker_without_a_closing_one_is_not_a_conflict(
+    repo: Path, engine: EngineFactory
+) -> None:
+    write(repo, "notes.md", "<<<<<<< just an arrow\ntext\n")
+    assert_committed(engine().run(repo))
+
+
 def test_too_many_files(repo: Path, engine: EngineFactory) -> None:
     for i in range(4):
         write(repo, f"f{i}.py", "x = 1\n")

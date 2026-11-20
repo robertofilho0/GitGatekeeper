@@ -64,6 +64,39 @@ _ENV_TEMPLATES = frozenset(
 )
 
 
+_LOCKFILES = frozenset(
+    {
+        "package-lock.json",
+        "npm-shrinkwrap.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "bun.lock",
+        "composer.lock",
+        "gemfile.lock",
+        "poetry.lock",
+        "pipfile.lock",
+        "uv.lock",
+        "cargo.lock",
+        "go.sum",
+        "pubspec.lock",
+        "mix.lock",
+        "podfile.lock",
+        "packages.lock.json",
+        "gradle.lockfile",
+    }
+)
+
+
+def is_lockfile(path: str) -> bool:
+    """True for generated dependency lockfiles (huge, machine-written)."""
+    return PurePosixPath(path).name.lower() in _LOCKFILES
+
+
+def is_env_template(path: str) -> bool:
+    """True for ``.env.example``-style files, which exist to be committed."""
+    return PurePosixPath(path).name.lower() in _ENV_TEMPLATES
+
+
 def is_sensitive_path(path: str) -> bool:
     """True if ``path`` (POSIX, relative or absolute) looks like a secrets file."""
     pure = PurePosixPath(path)

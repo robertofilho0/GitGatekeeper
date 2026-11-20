@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -38,7 +39,7 @@ from gitpilot.git.diff import DiffSummary, read_staged_diff
 from gitpilot.git.models import ChangeType, FileStatus, RepositorySnapshot
 from gitpilot.git.repository import GitError, find_repository_root, run_git
 from gitpilot.git.secrets import SecretFinding, scan_lines
-from gitpilot.git.sensitive import is_sensitive_path
+from gitpilot.git.sensitive import is_lockfile, is_sensitive_path
 from gitpilot.intelligence.context import add_touched_definitions
 from gitpilot.intelligence.message import CommitMessage
 from gitpilot.intelligence.provider import MessageGenerator, generate_commit_message
@@ -424,6 +425,14 @@ class CommitEngine:
                 plan, Outcome.NOTHING_TO_COMMIT, Reason.NO_CHANGES, "nothing staged"
             )
 
+        markers = _conflict_markers(summary)
+        if markers:
+            raise self._abort(
+                plan,
+                Outcome.SKIPPED,
+                Reason.BLOCKED,
+                f"unresolved conflict markers in {', '.join(markers[:4])}",
+            )
         findings, unverifiable = _inspect(summary, self._secret_allow(root))
         if findings:
             raise self._abort(
@@ -722,9 +731,10 @@ def _inspect(
         if file.binary:
             continue
         truncated = file.added is not None and len(file.added_lines) < file.added
-        if not file.content_read or truncated:
+        if (not file.content_read or truncated) and not is_lockfile(file.path):
             unverifiable.append(file.path)
             continue
+        # A lockfile too big to read whole is machine-written: vet what was read.
         findings.extend(
             scan_lines(
                 file.path,
@@ -734,6 +744,28 @@ def _inspect(
             )
         )
     return findings, unverifiable
+
+
+_CONFLICT_START = re.compile(r"^<{7}(?:\s.*)?$")
+_CONFLICT_END = re.compile(r"^>{7}(?:\s.*)?$")
+
+
+def _conflict_markers(summary: DiffSummary) -> list[str]:
+    """``path:line`` of each file that adds a ``<<<<<<<`` ... ``>>>>>>>`` block."""
+    found: list[str] = []
+    for file in summary.files:
+        if file.binary or not file.content_read:
+            continue
+        numbers = file.added_line_numbers
+        known = len(numbers) == len(file.added_lines)
+        start: int | None = None
+        for index, line in enumerate(file.added_lines):
+            if start is None and _CONFLICT_START.match(line):
+                start = numbers[index] if known else 0
+            elif start is not None and _CONFLICT_END.match(line):
+                found.append(f"{file.path}:{start}" if known else file.path)
+                break
+    return found
 
 
 def _describe_findings(findings: list[SecretFinding], limit: int = 4) -> str:
