@@ -9,7 +9,8 @@ Breaking changes (``!``) are never inferred.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 
 from gitpilot.git.diff import DiffSummary, FileDiff
@@ -68,8 +69,35 @@ class _Decision:
     suffix: str = ""
 
 
+_MIGRATION_DIRS = frozenset({"migrations", "migrate"})
+_MIGRATION_SUFFIXES = frozenset({".php", ".py", ".rb", ".sql", ".js", ".ts", ".cs"})
+_PLURAL_SUFFIXES = {" sections": " section", " migrations": " migration"}
+
+
+def _is_migration(path: str) -> bool:
+    pure = PurePosixPath(path)
+    return pure.suffix.lower() in _MIGRATION_SUFFIXES and any(
+        part.lower() in _MIGRATION_DIRS for part in pure.parent.parts
+    )
+
+
+def _migration_name(path: str) -> str:
+    """``2026_01_01_000000_create_orders_table.php`` -> ``orders table``."""
+    stem = PurePosixPath(path).stem
+    name = re.sub(r"^[\d_\-]+(?=[A-Za-z])", "", stem) or stem
+    name = name.replace("_", " ").replace("-", " ").strip()
+    for noise in ("create ", "add "):  # the verb of the message already says it
+        if name.startswith(noise) and len(name) > len(noise):
+            name = name[len(noise) :]
+            break
+    return name
+
+
 def _humanize(path: str, *, strip_test: bool = False) -> str:
-    stem = PurePosixPath(path).stem or path
+    pure = PurePosixPath(path)
+    stem = pure.stem or path
+    if stem.endswith(".d") and pure.suffix in (".ts", ".mts", ".cts"):
+        stem = stem[:-2] or stem  # schema.d.ts is "schema"
     if strip_test:
         stem = stem.removeprefix("test_").removesuffix("_test") or stem
         stem = stem.removesuffix("Test") or stem  # PHP/Java/C#: InvoiceTest
@@ -221,6 +249,18 @@ class RuleBasedGenerator:
             primary = source
         elif source:
             decision = self._decide_source(source)
+            if all(_is_migration(f.path) for f in source):
+                names = _dedupe(
+                    [
+                        _migration_name(f.path)
+                        for f in sorted(source, key=lambda f: f.path)
+                    ]
+                )
+                decision = replace(
+                    decision,
+                    targets=names,
+                    suffix=" migrations",  # _subject singularizes it when needed
+                )
             primary = source
         else:
             decision, primary = self._decide_other(summary.files, categories)
@@ -459,10 +499,10 @@ class RuleBasedGenerator:
                     else f"{', '.join(names)} and {rest} more"
                 )
             suffix = decision.suffix
-            if suffix == " sections":
+            if suffix in _PLURAL_SUFFIXES:
                 # "A", "A and 1 more section", "A, B and 1 more section"
                 if rest == 1 or (rest == 0 and len(names) == 1):
-                    suffix = " section"
+                    suffix = _PLURAL_SUFFIXES[suffix]
             candidate = f"{decision.verb} {phrase}{suffix}"
             if len(candidate) <= budget:
                 return candidate

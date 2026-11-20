@@ -84,6 +84,12 @@ _BUILD_PATTERN = re.compile(
 _DOC_SUFFIXES = (".md", ".rst", ".adoc")
 _DOC_DIRS = frozenset({"docs", "doc"})
 _DOC_STEMS = ("readme", "changelog", "license", "contributing", "authors", "notice")
+# Tool configuration written in code: vite.config.ts, .eslintrc.cjs, .prettierrc...
+_TOOL_CONFIG = re.compile(
+    r"^(?:[\w-]+\.config\.[cm]?[jt]s"
+    r"|\.(?:eslintrc|prettierrc|stylelintrc|babelrc|npmrc|nvmrc|browserslistrc)(?:\.\w+)?"
+    r"|(?:ts|js)config(?:\.[\w-]+)?\.json)$"
+)
 _CONFIG_NAMES = frozenset(
     {".gitignore", ".gitattributes", ".editorconfig", ".pre-commit-config.yaml"}
 )
@@ -124,6 +130,7 @@ def categorize(path: str) -> FileCategory:
         name in _CONFIG_NAMES
         or name.startswith(".env")
         or name.endswith(_CONFIG_SUFFIXES)
+        or _TOOL_CONFIG.match(name)
     ):
         return FileCategory.CONFIG
     return FileCategory.SOURCE

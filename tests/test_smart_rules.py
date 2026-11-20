@@ -112,6 +112,61 @@ def test_docs_suffix_agrees_with_the_number_of_sections() -> None:
     assert " 1 more sections" not in many.header
 
 
+def _mig(
+    name: str, status=A, body=("public function up() {}", "public function down() {}")
+):
+    return fd(f"database/migrations/{name}", status, add=list(body), rem=[])
+
+
+def test_migrations_are_named_by_file_not_by_up_and_down() -> None:
+    m = gen(
+        _mig("2026_11_01_000001_create_orders_table.php"),
+        _mig("2026_11_01_000002_create_payments_table.php"),
+    )
+    assert m.type is CommitType.FEAT
+    assert m.header == "feat(database): add orders table and payments table migrations"
+
+
+def test_a_single_migration_is_singular_and_a_leading_add_is_not_repeated() -> None:
+    one = gen(_mig("2026_11_02_000000_add_status_to_orders.php"))
+    assert one.header == "feat(database): add status to orders migration"
+    assert "up" not in one.subject.split()
+
+
+def test_many_migrations_count_the_rest_in_the_plural() -> None:
+    names = [f"2026_11_03_00000{i}_create_t{i}_table.php" for i in range(1, 6)]
+    m = gen(*[_mig(n) for n in names])
+    assert m.header.endswith("and 2 more migrations"), m.header
+
+
+def test_a_numbered_migration_without_timestamp_keeps_its_name() -> None:
+    m = gen(_mig("0001_initial.py", body=("class Migration: pass",)))
+    assert "initial migration" in m.header
+
+
+def test_non_migration_files_in_the_same_commit_keep_the_normal_naming() -> None:
+    m = gen(
+        _mig("2026_11_01_000001_create_orders_table.php"),
+        fd("app/Models/Order.php", A, add=["class Order {}"], rem=[]),
+    )
+    assert "migration" not in m.header
+
+
+def test_type_declaration_files_drop_the_dot_d() -> None:
+    m = gen(fd("web/src/api/schema.d.ts", M, add=["export type A = 1"], rem=["x"]))
+    assert "schema.d" not in m.header
+    assert "schema" in m.header
+
+
+def test_tool_config_files_are_chore_not_feat() -> None:
+    m = gen(
+        fd("web/vite.config.ts", A, add=["export default {}"], rem=[]),
+        fd("web/eslint.config.js", A, add=["export default []"], rem=[]),
+    )
+    assert m.type is CommitType.CHORE
+    assert "vite.config.ts" in m.header
+
+
 def test_one_remaining_section_is_singular() -> None:
     names = ("Alpha section here", "Beta section here", "Gamma section here")
     adds = [f"## {name}" for name in names]
