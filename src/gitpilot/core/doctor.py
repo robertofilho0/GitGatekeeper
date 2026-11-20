@@ -43,6 +43,18 @@ def _config_value(root, key: str) -> str | None:  # type: ignore[no-untyped-def]
     return value if result.returncode == 0 and value else None
 
 
+def _upstream_fix(root, branch: str) -> str:  # type: ignore[no-untyped-def]
+    """The command that gives ``branch`` an upstream, naming the right remote."""
+    remotes = run_git(["remote"], root).stdout.split()
+    if not remotes:
+        return (
+            "create the repository on your Git host, then run: "
+            f"git remote add origin <url> && git push -u origin {branch}"
+        )
+    name = "origin" if "origin" in remotes else remotes[0]
+    return f"git push -u {name} {branch}"
+
+
 def explain_remote_failure(output: str, remote: str) -> Check:
     """Turn Git's error text from a remote probe into a finding with a fix."""
     text = output.lower()
@@ -172,7 +184,7 @@ def check_project(
             Check(
                 Level.FAIL,
                 f"branch {branch.name!r} has no remote upstream; nothing can be pushed",
-                f"git push -u origin {branch.name}",
+                _upstream_fix(root, branch.name),
             )
         )
         return checks

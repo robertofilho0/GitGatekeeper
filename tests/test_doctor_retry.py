@@ -68,6 +68,36 @@ def test_missing_upstream_fails_with_a_fix(repo: Path) -> None:
     assert fail and "git push -u origin feat/x" in fail[0].fix
 
 
+def test_no_remote_at_all_tells_you_to_create_one(repo: Path) -> None:
+    git(repo, "checkout", "-q", "-b", "feat/x")
+    project = ProjectConfig(name="x", path=repo, auto_push=True)
+    fail = [
+        i
+        for i in check_project(AppConfig(projects=[project]), project)
+        if i.level is Level.FAIL
+    ]
+    assert "git remote add origin <url>" in fail[0].fix
+
+
+def test_the_fix_names_the_remote_that_exists(repo: Path) -> None:
+    git(repo, "checkout", "-q", "-b", "feat/x")
+    git(repo, "remote", "add", "github", "git@github.com:me/x.git")
+    project = ProjectConfig(name="x", path=repo, auto_push=True)
+    fail = [
+        i
+        for i in check_project(AppConfig(projects=[project]), project)
+        if i.level is Level.FAIL
+    ]
+    assert fail[0].fix == "git push -u github feat/x"
+    git(repo, "remote", "add", "origin", "git@github.com:me/y.git")
+    fail = [
+        i
+        for i in check_project(AppConfig(projects=[project]), project)
+        if i.level is Level.FAIL
+    ]
+    assert fail[0].fix == "git push -u origin feat/x"
+
+
 def test_ready_project_is_all_ok(repo: Path, tmp_path: Path) -> None:
     with_remote(repo, tmp_path, "feat/x")
     write(repo, "a.txt", "a\n")
