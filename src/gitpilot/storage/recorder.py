@@ -13,6 +13,8 @@ widen what GitPilot is allowed to do. So when the database misbehaves:
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
+from pathlib import Path
 
 from gitpilot.core.commit_engine import CommitResult, Outcome
 from gitpilot.core.push_engine import PushOutcome, PushResult
@@ -84,6 +86,62 @@ class HistoryRecorder:
         except Exception:
             logger.exception("could not record commit result for %s", project)
             return False
+
+    def record_held(self, project: str, results: Sequence[CommitResult]) -> int:
+        """Keep the commits the engine prepared and is holding for approval.
+
+        Returns how many are new. A change set that is already waiting (or was
+        rejected) is not recorded again, so a repeated cycle stays quiet. The
+        waiting proposals of the repository that are no longer current are
+        closed as stale.
+        """
+        held = [
+            r
+            for r in results
+            if r.outcome is Outcome.HELD and r.message and r.content_digest
+        ]
+        if not held:
+            return 0
+        added = 0
+        try:
+            for result in held:
+                message = result.message
+                assert message is not None and result.content_digest is not None
+                found = self._store.add_pending(
+                    project=project,
+                    repo=result.repo,
+                    branch=result.branch,
+                    type=message.type.value,
+                    scope=message.scope,
+                    subject=message.subject,
+                    body=message.body,
+                    confidence=message.confidence.value,
+                    files=result.files,
+                    content_digest=result.content_digest,
+                )
+                if found is None:
+                    continue
+                added += 1
+                self._store.add_event(
+                    project=project,
+                    kind="commit",
+                    outcome=Outcome.HELD.value,
+                    detail=f"#{found} {message.header} ({len(result.files)} files)",
+                )
+            self._store.stale_pending(
+                held[0].repo, [r.content_digest for r in held if r.content_digest]
+            )
+            self._maybe_prune()
+        except Exception:
+            logger.exception("could not record held commits for %s", project)
+        return added
+
+    def record_clean(self, repo: Path) -> None:
+        """The repository has nothing left to commit: close its proposals."""
+        try:
+            self._store.stale_pending(repo, [], "the changes are gone")
+        except Exception:
+            logger.exception("could not close the proposals of %s", repo)
 
     def record_push(self, project: str, result: PushResult) -> bool:
         """Store a push cycle's outcome and mark the commits it published."""

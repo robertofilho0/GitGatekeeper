@@ -31,10 +31,12 @@ from pathlib import Path
 
 from gitpilot.config import AppConfig, ProjectConfig
 from gitpilot.core.commit_engine import (
+    Approval,
     CommitEngine,
     CommitResult,
     Grouper,
     Outcome,
+    Reason,
 )
 from gitpilot.core.detector import InactivityDetector
 from gitpilot.core.grouping import group_paths
@@ -54,9 +56,14 @@ from gitpilot.core.push_engine import (
 from gitpilot.git.analyzer import analyze_repository
 from gitpilot.git.models import FileStatus
 from gitpilot.git.repository import GitError
-from gitpilot.intelligence import RuleBasedGenerator
+from gitpilot.intelligence import CommitType, RuleBasedGenerator
+from gitpilot.intelligence.message import CommitMessage, Confidence
 from gitpilot.intelligence.profile import detect_profile
-from gitpilot.storage import HistoryRecorder, HistoryStore, StorageError
+from gitpilot.storage import (
+    HistoryRecorder,
+    HistoryStore,
+    StorageError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -159,6 +166,7 @@ class GitPilotService:
             grouper_for=self._grouper_for,
             max_files_for=self._max_files_for,
             secret_allow_for=self._secret_allow_for,
+            hold_for=self._hold_for,
         )
         self._push_engine = push_engine or PushEngine(
             lock_dir=locks,
@@ -298,6 +306,12 @@ class GitPilotService:
             return self._config.max_files_per_commit
         return self._config.effective_max_files(project)
 
+    def _hold_for(self, root: Path) -> bool:
+        project = self._project_for(root)
+        if project is None:  # not one of ours: never commit unasked
+            return True
+        return self._config.effective_require_approval(project)
+
     def _grouper_for(self, root: Path) -> Grouper | None:
         project = self._project_for(root)
         if project is None or not self._config.effective_split_commits(project):
@@ -310,19 +324,17 @@ class GitPilotService:
         """Run the commit (and, if enabled, push) cycle for one project."""
         project = self._projects[name]
         commits = self._commit_engine.run_all(project.path)
+        self._recorder.record_held(name, commits)
         for item in commits:
+            if item.outcome is Outcome.HELD:
+                continue  # recorded above, once per proposal
             if item.outcome is not Outcome.NOTHING_TO_COMMIT:  # quiet is not news
                 self._recorder.record_commit(name, item)
+            elif item.reason is Reason.NO_CHANGES:
+                self._recorder.record_clean(item.repo)
         commit = commits[-1]
 
-        push: PushResult | None = None
-        if self._config.effective_auto_push(project):
-            push = self._push_engine.run(project.path)
-            if push.outcome is not PushOutcome.NOTHING_TO_PUSH:
-                self._recorder.record_push(name, push)
-
-        if push is not None:
-            self._plan_retry(name, push, attempt=0)
+        push = self._publish(name, project)
         logger.info(
             "cycle %s: commit=%s push=%s",
             name,
@@ -330,6 +342,61 @@ class GitPilotService:
             push.outcome.value if push else "disabled",
         )
         return CycleReport(name, commit, push, tuple(commits))
+
+    def _publish(
+        self, name: str, project: ProjectConfig, *, plan_retry: bool = True
+    ) -> PushResult | None:
+        """Push if ``auto_push`` is on for the project; record the outcome."""
+        if not self._config.effective_auto_push(project):
+            return None
+        push = self._push_engine.run(project.path)
+        if push.outcome is not PushOutcome.NOTHING_TO_PUSH:
+            self._recorder.record_push(name, push)
+        if plan_retry:
+            self._plan_retry(name, push, attempt=0)
+        return push
+
+    # -- approvals ---------------------------------------------------------------
+    def approve(self, pending_id: int) -> tuple[CommitResult, PushResult | None]:
+        """Commit a held proposal if nothing changed since it was prepared.
+
+        Raises :class:`ServiceError` for an unknown or already closed proposal.
+        A proposal whose files or branch changed is closed as stale and nothing
+        is committed; one blocked for another reason stays open.
+        """
+        record = self._store.get_pending(pending_id)
+        if record is None:
+            raise ServiceError(f"no held commit #{pending_id}")
+        if record.status != "pending":
+            raise ServiceError(f"commit #{pending_id} was already {record.status}")
+        project = self._projects.get(record.project)
+        if project is None:
+            raise ServiceError(
+                f"project {record.project!r} is not enabled in the configuration"
+            )
+        message = CommitMessage(
+            type=CommitType(record.type),
+            subject=record.subject,
+            scope=record.scope,
+            body=record.body,
+            confidence=Confidence(record.confidence),
+        )
+        result = self._commit_engine.approve(
+            Path(record.repo),
+            record.files,
+            Approval(record.content_digest, record.branch, message),
+        )
+        if result.outcome is not Outcome.NOTHING_TO_COMMIT:
+            self._recorder.record_commit(record.project, result)
+        if result.committed:
+            self._store.decide_pending(pending_id, "approved", commit_oid=result.commit)
+            return result, self._publish(record.project, project, plan_retry=False)
+        gone = result.outcome is Outcome.NOTHING_TO_COMMIT
+        if gone or result.reason is Reason.CONCURRENT_CHANGE:
+            self._store.decide_pending(
+                pending_id, "stale", note=result.detail or "the changes are gone"
+            )
+        return result, None
 
     # -- push retries -------------------------------------------------------
     def _plan_retry(self, name: str, push: PushResult, attempt: int) -> None:

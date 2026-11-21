@@ -2,7 +2,7 @@
 
 from gitpilot.storage.database import Database, StorageError
 from gitpilot.storage.history import HistoryStore
-from gitpilot.storage.models import CommitRecord, EventRecord
+from gitpilot.storage.models import CommitRecord, EventRecord, PendingRecord
 from gitpilot.storage.recorder import HistoryRecorder
 
 __all__ = [
@@ -11,5 +11,6 @@ __all__ = [
     "EventRecord",
     "HistoryRecorder",
     "HistoryStore",
+    "PendingRecord",
     "StorageError",
 ]

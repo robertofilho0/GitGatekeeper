@@ -187,6 +187,40 @@ scan and `auto_push`. It is on by default; set `daily_commit: false` globally or
 per project to turn it off. The running service reads the config once at start,
 so restart it after changing these settings.
 
+### Approving commits
+
+With `require_approval: true` (globally or per project) GitPilot does all the
+work of a normal cycle (the same checks, the same message, the same split into
+groups) but stops short of committing. The prepared commits wait in the local
+history database:
+
+```bash
+gitpilot pending --files      # what is waiting, with the files of each
+gitpilot approve 3            # commit proposal #3
+gitpilot approve --all        # commit everything that waits, oldest first
+gitpilot reject 4             # discard proposal #4; the files stay as they are
+```
+
+What approving guarantees:
+
+- The commit is made only if the files are **byte-for-byte what was proposed**
+  and the repository is on the **same branch**. Otherwise nothing is committed
+  and the proposal is closed as stale; GitPilot prepares a new one at the next
+  cycle.
+- The commit message is the one you were shown.
+- Every guard still applies at approval time: protected branches, the secret
+  scan, conflict markers and the repository lock. Your own staged files are left
+  alone.
+- If `auto_push` is on for the project, approving also pushes, with the usual
+  push rules.
+
+A rejection holds until the files change: the same change set is not proposed
+again. Committing by hand closes the matching proposal on its own. Nothing is
+ever committed without your decision on a project that requires approval,
+including the end-of-day commit. `gitpilot status` tells you when commits are
+waiting. The running service reads the config once at start, so restart it after
+changing `require_approval`.
+
 ### Conflict markers
 
 A file whose staged lines contain a `<<<<<<<` ... `>>>>>>>` block is never
@@ -254,6 +288,9 @@ needs it also accepts `--state-dir`.
 | `gitpilot check [name] [--offline]` | Read-only readiness check per project: Git identity, protected branch, upstream, `auto_push`, commits behind/ahead, each problem with the command that fixes it. Also asks the remote once (`git ls-remote`, never prompting) whether it is reachable and accepts you; `--offline` skips that. Exits 1 on a blocking problem. |
 | `gitpilot status` | Whether it is running, and per project: state, idle time, time to next cycle, pending files, last commit. |
 | `gitpilot history [-p NAME] [-n N] [--files]` | Commits GitPilot made, and whether each was pushed. |
+| `gitpilot pending [-p NAME] [--files]` | Commits prepared and held for your approval (see [Approving commits](#approving-commits)). |
+| `gitpilot approve <id>... \| --all [-p NAME]` | Commit what was prepared, if the files are still exactly as proposed. |
+| `gitpilot reject <id>... \| --all [-p NAME]` | Discard prepared commits. Your files are not touched. |
 | `gitpilot logs [-p NAME] [--kind commit\|push] [-n N] [--raw]` | Recent cycle events; `--raw` tails the JSON log file. |
 
 `start` runs in the foreground on purpose. To keep it running in the background
@@ -457,6 +494,8 @@ read-only) may talk to a remote.
   15 and then every 30 minutes (six retries); other failures (rejected, auth,
   behind upstream) are not retried until the next cycle or restart.
 - Configuration changes require a restart.
+- Approval is local: there is no e-mail or phone notification for waiting
+  commits yet; look at `gitpilot pending` or `gitpilot status`.
 - If the process dies between creating a commit and recording it, that commit is
   left unrecorded. GitPilot will never push such a commit.
 - Idle time and countdowns in `gitpilot status` exist only while the service runs.

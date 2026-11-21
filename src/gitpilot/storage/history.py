@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from gitpilot.storage.database import Database, StorageError
-from gitpilot.storage.models import CommitRecord, EventRecord
+from gitpilot.storage.models import CommitRecord, EventRecord, PendingRecord
 
 DEFAULT_EVENT_LIMIT = 50
 DEFAULT_COMMIT_LIMIT = 20
@@ -134,6 +134,110 @@ class HistoryStore:
                 updated += cursor.rowcount
         return updated
 
+    # -- commits held for approval --
+    def add_pending(
+        self,
+        *,
+        project: str,
+        repo: Path | str,
+        branch: str | None,
+        type: str,
+        scope: str | None,
+        subject: str,
+        body: str,
+        confidence: str,
+        files: Collection[str],
+        content_digest: str,
+    ) -> int | None:
+        """Hold a prepared commit. Returns its id, or None if it is already known.
+
+        A proposal that is still waiting, or that the user rejected, is not
+        added again: a rejection holds until the files change. One that was
+        approved (or went stale) earlier and now reappears is opened anew.
+        """
+        fields = (
+            branch,
+            type,
+            scope,
+            subject,
+            body,
+            confidence,
+            json.dumps(sorted(files), ensure_ascii=False),
+        )
+        with self._db.transaction() as connection:
+            row = connection.execute(
+                "SELECT id, status FROM pending WHERE repo = ? AND content_digest = ?",
+                (str(repo), content_digest),
+            ).fetchone()
+            if row is None:
+                cursor = connection.execute(
+                    """
+                    INSERT INTO pending
+                        (created_at, project, repo, branch, type, scope, subject,
+                         body, confidence, files, content_digest)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (_stamp(self._clock), project, str(repo), *fields, content_digest),
+                )
+                return int(cursor.lastrowid or 0)
+            if row["status"] in ("pending", "rejected"):
+                return None
+            connection.execute(
+                """
+                UPDATE pending SET created_at = ?, decided_at = NULL, note = '',
+                    commit_oid = NULL, status = 'pending', project = ?, branch = ?,
+                    type = ?, scope = ?, subject = ?, body = ?, confidence = ?,
+                    files = ?
+                WHERE id = ?
+                """,
+                (_stamp(self._clock), project, *fields, row["id"]),
+            )
+            return int(row["id"])
+
+    def decide_pending(
+        self,
+        pending_id: int,
+        status: str,
+        *,
+        note: str = "",
+        commit_oid: str | None = None,
+    ) -> bool:
+        """Close a waiting proposal. False if it is not waiting any more."""
+        if status not in ("approved", "rejected", "stale"):
+            raise ValueError(f"cannot close a proposal as {status!r}")
+        with self._db.transaction() as connection:
+            cursor = connection.execute(
+                """
+                UPDATE pending SET status = ?, decided_at = ?, note = ?, commit_oid = ?
+                WHERE id = ? AND status = 'pending'
+                """,
+                (
+                    status,
+                    _stamp(self._clock),
+                    note[:MAX_DETAIL_LENGTH],
+                    commit_oid,
+                    pending_id,
+                ),
+            )
+            return cursor.rowcount == 1
+
+    def stale_pending(
+        self, repo: Path | str, keep: Collection[str], note: str = "files changed"
+    ) -> int:
+        """Close the waiting proposals of ``repo`` whose digest is not in ``keep``."""
+        keep = tuple(keep)
+        marks = ", ".join("?" for _ in keep)
+        guard = f" AND content_digest NOT IN ({marks})" if keep else ""
+        with self._db.transaction() as connection:
+            cursor = connection.execute(
+                f"""
+                UPDATE pending SET status = 'stale', decided_at = ?, note = ?
+                WHERE repo = ? AND status = 'pending'{guard}
+                """,
+                (_stamp(self._clock), note, str(repo), *keep),
+            )
+            return cursor.rowcount
+
     def prune_events(self, keep: int) -> int:
         """Delete all but the newest ``keep`` events. Commits are never pruned."""
         if keep < 0:
@@ -211,6 +315,27 @@ class HistoryStore:
             )
             return [_event(row) for row in rows]
 
+    def pending(
+        self, project: str | None = None, *, limit: int = 200
+    ) -> list[PendingRecord]:
+        """Proposals waiting for a decision, oldest first."""
+        sql = "SELECT * FROM pending WHERE status = 'pending'"
+        params: list[object] = []
+        if project is not None:
+            sql += " AND project = ?"
+            params.append(project)
+        sql += " ORDER BY id LIMIT ?"
+        params.append(_limit(limit))
+        with self._db.connection() as connection:
+            return [_pending(row) for row in connection.execute(sql, params)]
+
+    def get_pending(self, pending_id: int) -> PendingRecord | None:
+        with self._db.connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM pending WHERE id = ?", (pending_id,)
+            ).fetchone()
+        return _pending(row) if row is not None else None
+
     def has_commit_since(self, project: str, since: datetime) -> bool:
         """True if GitPilot recorded a commit for ``project`` at or after ``since``."""
         with self._db.connection() as connection:
@@ -269,5 +394,30 @@ def _event(row: sqlite3.Row) -> EventRecord:
         outcome=row["outcome"],
         reason=row["reason"],
         detail=row["detail"],
+        commit_oid=row["commit_oid"],
+    )
+
+
+def _pending(row: sqlite3.Row) -> PendingRecord:
+    try:
+        files = tuple(json.loads(row["files"]))
+    except (TypeError, ValueError) as exc:
+        raise StorageError(f"proposal {row['id']} has unreadable file list") from exc
+    return PendingRecord(
+        id=row["id"],
+        created_at=row["created_at"],
+        decided_at=row["decided_at"],
+        project=row["project"],
+        repo=row["repo"],
+        branch=row["branch"],
+        type=row["type"],
+        scope=row["scope"],
+        subject=row["subject"],
+        body=row["body"],
+        confidence=row["confidence"],
+        files=files,
+        content_digest=row["content_digest"],
+        status=row["status"],
+        note=row["note"],
         commit_oid=row["commit_oid"],
     )

@@ -58,6 +58,7 @@ class Outcome(StrEnum):
     NOTHING_TO_COMMIT = "nothing-to-commit"
     SKIPPED = "skipped"
     DRY_RUN = "dry-run"
+    HELD = "held"  # prepared, waiting for the user's approval
     FAILED = "failed"
 
 
@@ -90,6 +91,8 @@ class CommitResult:
     warnings: tuple[str, ...] = ()
     fingerprint: str | None = None
     branch: str | None = None
+    # Hash of the exact content of ``files`` (without HEAD), for approvals.
+    content_digest: str | None = None
 
     @property
     def committed(self) -> bool:
@@ -142,6 +145,15 @@ class _Plan:
     branch: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class Approval:
+    """What the user approved: exactly this content, on this branch, this message."""
+
+    content_digest: str
+    branch: str | None
+    message: CommitMessage
+
+
 def _staged_paths(snapshot: RepositorySnapshot) -> set[str]:
     """Paths touched by the index, counting both ends of a staged rename."""
     return {p for f in snapshot.staged for p in (f.path, f.orig_path) if p}
@@ -169,6 +181,7 @@ class CommitEngine:
         grouper_for: Callable[[Path], Grouper | None] | None = None,
         max_files_for: Callable[[Path], int] | None = None,
         secret_allow_for: Callable[[Path], Sequence[str]] | None = None,
+        hold_for: Callable[[Path], bool] | None = None,
     ) -> None:
         """
         ``lock_dir`` holds the per-repository lock files. ``is_duplicate`` is
@@ -180,7 +193,10 @@ class CommitEngine:
         ``is_protected(root, branch)`` returning True makes the engine refuse to
         commit on that branch. ``grouper_for(root)`` returns a function that
         splits the changed paths into groups for :meth:`run_all`; ``None``
-        means one commit for everything.
+        means one commit for everything. ``hold_for(root)`` returning True
+        makes the engine prepare the commit (every check runs) but stop short of
+        committing: the result is ``HELD`` and the user decides later through
+        :meth:`approve`.
         """
         if max_files < 1:
             raise ValueError("max_files must be at least 1")
@@ -194,6 +210,7 @@ class CommitEngine:
         self._grouper_for = grouper_for
         self._max_files_for = max_files_for
         self._secret_allow_for = secret_allow_for
+        self._hold_for = hold_for
 
     def _pick_generator(self, root: Path) -> MessageGenerator | None:
         if self._generator_for is None:
@@ -222,6 +239,37 @@ class CommitEngine:
                 return CommitResult(Outcome.SKIPPED, root, Reason.LOCKED, str(exc))
         except (GitError, OSError) as exc:
             logger.error("commit cycle failed for %s: %s", repo, exc)
+            return CommitResult(Outcome.FAILED, repo, Reason.GIT_FAILED, str(exc))
+
+    def approve(
+        self,
+        repo: Path,
+        paths: Sequence[str],
+        approval: Approval,
+    ) -> CommitResult:
+        """Commit ``paths`` once, if they are exactly what the user approved.
+
+        Every guard of a normal cycle still applies (protected branch, secret
+        scan, conflict markers, locks). In addition the branch and the content
+        of the files must be the same as when the commit was proposed; if
+        anything differs, nothing is committed.
+        """
+        try:
+            root = find_repository_root(repo)
+            if root is None:
+                return CommitResult(
+                    Outcome.FAILED,
+                    repo,
+                    Reason.GIT_FAILED,
+                    f"not a Git repository: {repo}",
+                )
+            try:
+                with RepositoryLock(self._lock_dir, root):
+                    return self._cycle(root, only=frozenset(paths), approval=approval)
+            except LockHeldError as exc:
+                return CommitResult(Outcome.SKIPPED, root, Reason.LOCKED, str(exc))
+        except (GitError, OSError) as exc:
+            logger.error("approved commit failed for %s: %s", repo, exc)
             return CommitResult(Outcome.FAILED, repo, Reason.GIT_FAILED, str(exc))
 
     def run_all(self, repo: Path) -> list[CommitResult]:
@@ -254,7 +302,9 @@ class CommitEngine:
             if result.outcome is Outcome.NOTHING_TO_COMMIT and results:
                 continue  # that group vanished meanwhile; the rest may go on
             results.append(result)
-            if result.outcome is not Outcome.COMMITTED:
+            # A held group leaves the repository untouched, so the next group
+            # can be prepared too; anything else ends the cycle.
+            if result.outcome not in (Outcome.COMMITTED, Outcome.HELD):
                 break
         return results
 
@@ -311,7 +361,21 @@ class CommitEngine:
             return name
 
     # -- the cycle -------------------------------------------------------------
-    def _cycle(self, root: Path, only: frozenset[str] | None = None) -> CommitResult:
+    def _holds(self, root: Path) -> bool:
+        if self._hold_for is None:
+            return False
+        try:
+            return bool(self._hold_for(root))
+        except Exception:  # unknown policy: hold rather than commit
+            logger.warning("approval policy failed for %s", root, exc_info=True)
+            return True
+
+    def _cycle(
+        self,
+        root: Path,
+        only: frozenset[str] | None = None,
+        approval: Approval | None = None,
+    ) -> CommitResult:
         snapshot = analyze_repository(root)
         if snapshot.blockers:
             return self._result(
@@ -319,6 +383,14 @@ class CommitEngine:
                 Outcome.SKIPPED,
                 Reason.BLOCKED,
                 "; ".join(snapshot.blockers),
+            )
+        if approval is not None and snapshot.branch.name != approval.branch:
+            return self._result(
+                _Plan(root, branch=snapshot.branch.name),
+                Outcome.SKIPPED,
+                Reason.CONCURRENT_CHANGE,
+                f"the branch changed since the proposal "
+                f"(was {approval.branch!r}, now {snapshot.branch.name!r})",
             )
 
         selection = select_files(snapshot)
@@ -360,7 +432,13 @@ class CommitEngine:
 
         try:
             return self._stage_and_commit(
-                root, snapshot, paths, user_paths, user_entries, selection.skipped
+                root,
+                snapshot,
+                paths,
+                user_paths,
+                user_entries,
+                selection.skipped,
+                approval,
             )
         except _Stop as stop:
             return stop.result
@@ -373,6 +451,7 @@ class CommitEngine:
         user_paths: tuple[str, ...],
         user_entries: str,
         skipped: tuple[tuple[str, str], ...],
+        approval: Approval | None = None,
     ) -> CommitResult:
         plan = _Plan(root, paths, skipped, snapshot.branch.name)
 
@@ -419,6 +498,15 @@ class CommitEngine:
                 "the user's staged changes were modified",
             )
 
+        digest = self._content_digest(root, paths)
+        if approval is not None and digest != approval.content_digest:
+            raise self._abort(
+                plan,
+                Outcome.SKIPPED,
+                Reason.CONCURRENT_CHANGE,
+                "the files changed since the commit was proposed",
+            )
+
         summary = read_staged_diff(root, paths, max_content_files=self._limit(root))
         if not summary.files:
             raise self._abort(
@@ -450,8 +538,13 @@ class CommitEngine:
                 f"cannot inspect: {', '.join(unverifiable)}",
             )
 
-        summary = add_touched_definitions(summary, root)
-        message = generate_commit_message(summary, generator=self._pick_generator(root))
+        if approval is not None:
+            message = approval.message  # exactly what the user was shown
+        else:
+            summary = add_touched_definitions(summary, root)
+            message = generate_commit_message(
+                summary, generator=self._pick_generator(root)
+            )
         fingerprint = self._fingerprint(root, snapshot, paths)
         if self._is_duplicate is not None and self._is_duplicate(fingerprint):
             raise self._abort(
@@ -470,6 +563,16 @@ class CommitEngine:
                 "dry run: nothing was committed",
                 message=message,
                 fingerprint=fingerprint,
+            )
+        if approval is None and self._holds(root):
+            raise self._abort(
+                plan,
+                Outcome.HELD,
+                None,
+                "waiting for your approval (gitpilot pending)",
+                message=message,
+                fingerprint=fingerprint,
+                content_digest=digest,
             )
 
         # --literal-pathspecs matters: without it a file named ":!x" or ":(top)y"
@@ -518,6 +621,7 @@ class CommitEngine:
             message=message,
             warnings=tuple(warnings),
             fingerprint=fingerprint,
+            content_digest=digest,
         )
 
     def _abort(
@@ -548,6 +652,7 @@ class CommitEngine:
         findings: tuple[SecretFinding, ...] = (),
         warnings: tuple[str, ...] = (),
         fingerprint: str | None = None,
+        content_digest: str | None = None,
     ) -> CommitResult:
         if outcome in (Outcome.SKIPPED, Outcome.FAILED):
             logger.warning(
@@ -570,6 +675,7 @@ class CommitEngine:
             warnings=warnings,
             fingerprint=fingerprint,
             branch=plan.branch,
+            content_digest=content_digest,
         )
 
     # -- verification ----------------------------------------------------------
@@ -687,6 +793,11 @@ class CommitEngine:
             )
         )
         return digest.hexdigest()
+
+    def _content_digest(self, root: Path, paths: tuple[str, ...]) -> str:
+        """Hash of the staged content of ``paths``; independent of HEAD."""
+        entries = self._index_entries(root, tuple(sorted(paths)))
+        return hashlib.sha256(entries.encode("utf-8", "surrogateescape")).hexdigest()
 
     def _unstage(self, root: Path, paths: tuple[str, ...]) -> bool:
         """Undo the engine's own ``git add`` for ``paths`` (index only)."""

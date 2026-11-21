@@ -44,3 +44,30 @@ class EventRecord:
     reason: str | None
     detail: str
     commit_oid: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class PendingRecord:
+    """A commit GitPilot prepared and is holding for the user's decision."""
+
+    id: int
+    created_at: str
+    project: str
+    repo: str
+    branch: str | None
+    type: str
+    scope: str | None
+    subject: str
+    body: str
+    confidence: str
+    files: tuple[str, ...]
+    content_digest: str
+    status: str  # pending, approved, rejected or stale
+    decided_at: str | None = None
+    note: str = ""
+    commit_oid: str | None = None
+
+    @property
+    def header(self) -> str:
+        scope = f"({self.scope})" if self.scope else ""
+        return f"{self.type}{scope}: {self.subject}"

@@ -26,6 +26,11 @@ max_files_per_commit: 50
 daily_commit: true
 daily_commit_time: "23:55"
 
+# Approval: when true, GitPilot prepares each commit but waits for you
+# (`gitpilot pending`, then `gitpilot approve <id>` or `gitpilot reject <id>`).
+# Set it per project to ask only where you want a say.
+require_approval: false
+
 projects:
   - name: my-project
     path: /home/you/projects/my-project

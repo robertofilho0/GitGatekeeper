@@ -18,7 +18,7 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 BUSY_TIMEOUT_SECONDS = 5.0
 
 _MIGRATIONS: dict[int, tuple[str, ...]] = {
@@ -61,6 +61,32 @@ _MIGRATIONS: dict[int, tuple[str, ...]] = {
         )
         """,
         "CREATE INDEX events_project ON events (project, id DESC)",
+    ),
+    2: (
+        # Commits GitPilot prepared and is holding until the user decides.
+        """
+        CREATE TABLE pending (
+            id             INTEGER PRIMARY KEY,
+            created_at     TEXT NOT NULL,
+            decided_at     TEXT,
+            project        TEXT NOT NULL,
+            repo           TEXT NOT NULL,
+            branch         TEXT,
+            type           TEXT NOT NULL,
+            scope          TEXT,
+            subject        TEXT NOT NULL,
+            body           TEXT NOT NULL DEFAULT '',
+            confidence     TEXT NOT NULL,
+            files          TEXT NOT NULL,
+            content_digest TEXT NOT NULL,
+            status         TEXT NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending', 'approved', 'rejected', 'stale')),
+            note           TEXT NOT NULL DEFAULT '',
+            commit_oid     TEXT,
+            UNIQUE (repo, content_digest)
+        )
+        """,
+        "CREATE INDEX pending_status ON pending (status, id)",
     ),
 }
 

@@ -481,6 +481,12 @@ def status(config: ConfigOption = None, state_dir: StateDirOption = None) -> Non
             "yes" if loaded.effective_auto_push(project) else "no",
         )
     console.print(table)
+    waiting = len(store.pending()) if store else 0
+    if waiting:
+        console.print(
+            f"[yellow]{waiting} commit(s) waiting for approval: "
+            "see `gitpilot pending`.[/yellow]"
+        )
 
 
 @app.command()
@@ -511,6 +517,127 @@ def history(
             "[green]✓[/green]" if item.pushed else "—",
         )
     console.print(table)
+
+
+def _pick_pending(
+    store: HistoryStore | None,
+    ids: list[int] | None,
+    everything: bool,
+    project: str | None,
+) -> list[int]:
+    """The proposals a command applies to, oldest first."""
+    if not ids and not everything:
+        _fail("Give one or more ids (see `gitpilot pending`) or use --all.")
+    if ids and everything:
+        _fail("Use either ids or --all, not both.")
+    if everything:
+        return [p.id for p in store.pending(project)] if store else []
+    return sorted(set(ids or []))
+
+
+@app.command()
+def pending(
+    project: ProjectOption = None,
+    files: Annotated[bool, typer.Option("--files", help="List changed files.")] = False,
+    state_dir: StateDirOption = None,
+) -> None:
+    """Show the commits GitPilot prepared and is holding for your approval."""
+    store = _open_store(_state(state_dir))
+    held = store.pending(project) if store else []
+    if not held:
+        console.print("Nothing is waiting for approval.")
+        return
+    table = Table(title="Waiting for approval")
+    for column in ("Id", "Project", "Branch", "Prepared (UTC)", "Message", "Files"):
+        table.add_column(column)
+    for item in held:
+        message = escape(item.header)
+        if files:
+            message += "\n" + "\n".join(f"  {escape(f)}" for f in item.files)
+        table.add_row(
+            str(item.id),
+            escape(item.project),
+            escape(item.branch or "—"),
+            item.created_at[:19].replace("T", " "),
+            message,
+            str(len(item.files)),
+        )
+    console.print(table)
+    console.print(
+        "Commit with [bold]gitpilot approve <id>[/bold] (or --all); "
+        "discard with [bold]gitpilot reject <id>[/bold]."
+    )
+
+
+@app.command()
+def approve(
+    ids: Annotated[list[int] | None, typer.Argument(help="Ids to approve.")] = None,
+    everything: Annotated[
+        bool, typer.Option("--all", help="Approve everything that is waiting.")
+    ] = False,
+    project: ProjectOption = None,
+    config: ConfigOption = None,
+    state_dir: StateDirOption = None,
+) -> None:
+    """Commit what GitPilot prepared, if the files are still exactly as proposed."""
+    state = _state(state_dir)
+    chosen = _pick_pending(_open_store(state), ids, everything, project)
+    if not chosen:
+        console.print("Nothing is waiting for approval.")
+        return
+    service = _build_service(config, state)
+    failed = False
+    for pending_id in chosen:
+        try:
+            result, push = service.approve(pending_id)
+        except ServiceError as exc:
+            err_console.print(f"[red]#{pending_id}[/red] {escape(str(exc))}")
+            failed = True
+            continue
+        if result.committed:
+            line = f"[green]#{pending_id} committed[/green] {(result.commit or '')[:8]}"
+            if result.message:
+                line += f" {escape(result.message.header)}"
+            if push is not None:
+                line += f" (push: {push.outcome.value})"
+            console.print(line)
+            continue
+        failed = True
+        err_console.print(
+            f"[red]#{pending_id} not committed[/red] "
+            f"({result.reason.value if result.reason else result.outcome.value}): "
+            f"{escape(result.detail or 'nothing to commit')}"
+        )
+    if failed:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def reject(
+    ids: Annotated[list[int] | None, typer.Argument(help="Ids to discard.")] = None,
+    everything: Annotated[
+        bool, typer.Option("--all", help="Discard everything that is waiting.")
+    ] = False,
+    project: ProjectOption = None,
+    state_dir: StateDirOption = None,
+) -> None:
+    """Discard prepared commits. Your files are not touched."""
+    store = _open_store(_state(state_dir))
+    chosen = _pick_pending(store, ids, everything, project)
+    if not chosen or store is None:
+        console.print("Nothing is waiting for approval.")
+        return
+    failed = False
+    for pending_id in chosen:
+        record = store.get_pending(pending_id)
+        if record is None or not store.decide_pending(pending_id, "rejected"):
+            state = record.status if record else "unknown"
+            err_console.print(f"[red]#{pending_id}[/red] not waiting ({state})")
+            failed = True
+            continue
+        console.print(f"#{pending_id} rejected: {escape(record.header)}")
+    if failed:
+        raise typer.Exit(code=1)
 
 
 @app.command()

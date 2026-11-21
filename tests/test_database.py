@@ -182,16 +182,17 @@ def test_a_failing_migration_leaves_the_schema_untouched(
 ) -> None:
     path = tmp_path / "h.db"
     Database(path).initialize()
+    current = database_module.SCHEMA_VERSION
     migrations = {
         **database_module._MIGRATIONS,
-        2: ("CREATE TABLE half_done (x)", "THIS IS NOT SQL"),
+        current + 1: ("CREATE TABLE half_done (x)", "THIS IS NOT SQL"),
     }
     monkeypatch.setattr(database_module, "_MIGRATIONS", migrations)
-    monkeypatch.setattr(database_module, "SCHEMA_VERSION", 2)
+    monkeypatch.setattr(database_module, "SCHEMA_VERSION", current + 1)
     with pytest.raises(StorageError):
         Database(path).initialize()
     with closing(sqlite3.connect(path)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == current
         names = {r[0] for r in connection.execute("SELECT name FROM sqlite_master")}
     assert "half_done" not in names
 
