@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from gitpilot.git import GitError, find_repository_root, is_git_repository
-from gitpilot.git import repository as repo_module
+from gitgatekeeper.git import GitError, find_repository_root, is_git_repository
+from gitgatekeeper.git import repository as repo_module
 
 from .conftest import RepoFactory
 

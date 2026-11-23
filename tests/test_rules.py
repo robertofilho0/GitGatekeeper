@@ -4,14 +4,14 @@ import re
 
 import pytest
 
-from gitpilot.git import ChangeType, DiffSummary, FileDiff
-from gitpilot.intelligence import (
+from gitgatekeeper.git import ChangeType, DiffSummary, FileDiff
+from gitgatekeeper.intelligence import (
     CommitType,
     Confidence,
     RuleBasedGenerator,
     validate_message,
 )
-from gitpilot.intelligence.rules import derive_scope
+from gitgatekeeper.intelligence.rules import derive_scope
 
 from .diff_helpers import fd
 
@@ -77,13 +77,15 @@ def test_mixed_non_source_tie_prefers_build() -> None:
 
 # -- source -------------------------------------------------------------------
 def test_new_source_file_is_feat() -> None:
-    m = gen(fd("src/gitpilot/git/diff.py", A, add=["x = 1"]))
+    m = gen(fd("src/gitgatekeeper/git/diff.py", A, add=["x = 1"]))
     assert (m.type, m.confidence) == (CommitType.FEAT, Confidence.HIGH)
     assert m.header == "feat(git): add diff"
 
 
 def test_new_public_definition_in_existing_file_is_feat() -> None:
-    m = gen(fd("src/gitpilot/git/analyzer.py", M, add=["def detect_operations(r):"]))
+    m = gen(
+        fd("src/gitgatekeeper/git/analyzer.py", M, add=["def detect_operations(r):"])
+    )
     assert (m.type, m.confidence) == (CommitType.FEAT, Confidence.MEDIUM)
     assert m.subject == "add detect_operations"
 
@@ -184,9 +186,9 @@ def test_source_wins_over_tests_and_docs_in_mixed_commit() -> None:
 @pytest.mark.parametrize(
     ("paths", "scope"),
     [
-        (["src/gitpilot/git/a.py", "src/gitpilot/git/b.py"], "git"),
-        (["src/gitpilot/core/a.py", "src/gitpilot/git/b.py"], None),
-        (["src/gitpilot/a.py"], None),
+        (["src/gitgatekeeper/git/a.py", "src/gitgatekeeper/git/b.py"], "git"),
+        (["src/gitgatekeeper/core/a.py", "src/gitgatekeeper/git/b.py"], None),
+        (["src/gitgatekeeper/a.py"], None),
         (["README.md"], None),
         (["tests/test_a.py"], None),
         (["docs/guide.md"], None),
@@ -204,7 +206,8 @@ def test_derive_scope(paths: list[str], scope: str | None) -> None:
 # -- length -------------------------------------------------------------------
 def test_many_files_are_summarised() -> None:
     files = [
-        fd(f"src/gitpilot/git/module_number_{i}.py", A, add=["x"]) for i in range(8)
+        fd(f"src/gitgatekeeper/git/module_number_{i}.py", A, add=["x"])
+        for i in range(8)
     ]
     m = gen(*files)
     assert len(m.header) <= 72
@@ -311,7 +314,7 @@ def test_subject_only_uses_words_from_the_diff() -> None:
         "files",
         "file",
     }
-    file = fd("src/gitpilot/git/status_parser.py", M, add=["def parse_status(x):"])
+    file = fd("src/gitgatekeeper/git/status_parser.py", M, add=["def parse_status(x):"])
     m = gen(file)
     known = set(
         re.findall(r"[a-z0-9]+", (file.path + " " + " ".join(file.added_lines)).lower())

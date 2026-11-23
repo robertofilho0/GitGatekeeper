@@ -1,3 +1,11 @@
-inactivity_minutes: 10
-auto_push: false
+# GitGatekeeper configuration.
+# Register repositories with `gitgatekeeper add <path>` instead of editing by hand.
+inactivity_minutes: 10   # global default, overridable per project
+auto_push: false         # never push unless explicitly enabled
 projects: []
+# Example entry (paths must be absolute):
+#   - name: Nexus
+#     path: /home/you/Projetos/backend/Nexus
+#     enabled: true
+#     inactivity_minutes: 5   # optional override
+#     auto_push: false        # optional override

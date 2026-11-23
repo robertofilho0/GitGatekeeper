@@ -1,6 +1,6 @@
-# GitPilot
+# GitGatekeeper
 
-GitPilot is a local Git automation agent. It watches your repositories, waits
+GitGatekeeper is a local Git automation agent. It watches your repositories, waits
 until you stop working on one, and then commits the changes with a
 [Conventional Commit](https://www.conventionalcommits.org/) message. Pushing is
 optional and **off by default**.
@@ -11,12 +11,12 @@ belongs in a commit, it does nothing and writes down why.
 
 > Status: alpha (`0.1.0`). Linux only (developed and tested on Ubuntu 24.04).
 
-**Local-first and open source.** GitPilot makes no network requests of its own,
+**Local-first and open source.** GitGatekeeper makes no network requests of its own,
 has no telemetry, and uses no external API or hosted AI model. Your code and
 diffs never leave your machine. The only traffic is the `git push` you opt into
-and the read-only `git ls-remote` that `gitpilot check` runs against your own
+and the read-only `git ls-remote` that `gitgatekeeper check` runs against your own
 remotes (skip it with `--offline`), both done by Git itself. Commit messages are written by transparent, deterministic
-rules you can read in [`src/gitpilot/intelligence/`](src/gitpilot/intelligence/).
+rules you can read in [`src/gitgatekeeper/intelligence/`](src/gitgatekeeper/intelligence/).
 Tests enforce this (see [Tests](#tests)).
 
 ## Contents
@@ -49,20 +49,20 @@ cycle:  commit engine -> [push engine, only if auto_push] -> history (SQLite)
    anything Git ignores.
 2. Each project has its own inactivity timer (default 10 minutes). Every new
    change restarts it.
-3. When a project has been quiet long enough, GitPilot inspects it with the Git
+3. When a project has been quiet long enough, GitGatekeeper inspects it with the Git
    CLI, selects the files it may commit, builds a message with deterministic
    rules, and commits only those files.
 4. If `auto_push` is enabled for that project, it pushes the current branch to
    its configured upstream.
 5. Every outcome is recorded in a local SQLite database.
 
-On start, GitPilot also scans each project: work left over from before a restart
+On start, GitGatekeeper also scans each project: work left over from before a restart
 (uncommitted changes, or with `auto_push` unpublished commits) is queued again.
 
 ## Architecture
 
 ```
-src/gitpilot/
+src/gitgatekeeper/
   config/         Pydantic models and YAML loading/saving
   core/
     project_manager.py  add / remove / enable / disable projects
@@ -73,7 +73,7 @@ src/gitpilot/
     push_engine.py      safe push of the current branch
     locking.py          per-repository file locks
     instance.py         single running instance, safe stop
-    service.py          the orchestrator behind `gitpilot start`
+    service.py          the orchestrator behind `gitgatekeeper start`
   git/            Git CLI wrapper, status parser, analyzer, diff reader,
                   sensitive-file and secret detection
   intelligence/   commit messages: rules, project profile, code context
@@ -95,7 +95,7 @@ Design choices worth knowing:
   `intelligence/provider.py` validates any generator's output and falls back to
   the built-in rules, so a custom generator can be plugged in without risk.
 - **History is best effort and fails safe.** If the database cannot be written,
-  GitPilot never assumes a commit is its own and never skips a duplicate check
+  GitGatekeeper never assumes a commit is its own and never skips a duplicate check
   in a way that could publish something it should not.
 
 ## Installation
@@ -103,28 +103,28 @@ Design choices worth knowing:
 Requirements: Linux, Python 3.12+, Git.
 
 ```bash
-git clone git@github.com:robertofilho0/GitPilot.git
-cd GitPilot
+git clone git@github.com:robertofilho0/GitGatekeeper.git
+cd GitGatekeeper
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-gitpilot --help
+gitgatekeeper --help
 ```
 
 ## Configuration
 
-GitPilot reads one YAML file. It is found in this order:
+GitGatekeeper reads one YAML file. It is found in this order:
 
 1. `--config <path>` on the command line
-2. `$GITPILOT_CONFIG`
+2. `$GITGATEKEEPER_CONFIG`
 3. `./config/projects.yaml`
-4. `~/.config/gitpilot/projects.yaml`
+4. `~/.config/gitgatekeeper/projects.yaml`
 
 A `./config/projects.yaml` that has no enabled project (such as the template in
-a fresh checkout) is skipped while `~/.config/gitpilot/projects.yaml` exists, so
-running `gitpilot` from inside a checkout does not hide your real config. A
+a fresh checkout) is skipped while `~/.config/gitgatekeeper/projects.yaml` exists, so
+running `gitgatekeeper` from inside a checkout does not hide your real config. A
 local file that cannot be parsed is still used, so its error is shown.
-`gitpilot start` prints the file in use on its `Config:` line.
+`gitgatekeeper start` prints the file in use on its `Config:` line.
 
 See [`config/projects.example.yaml`](config/projects.example.yaml):
 
@@ -155,57 +155,57 @@ projects:
     max_files_per_commit: 150          # per-project override (1-2000)
 ```
 
-- **Protected branches.** GitPilot never commits on a protected branch, and
+- **Protected branches.** GitGatekeeper never commits on a protected branch, and
   never pushes a protected branch, nor a feature branch whose upstream is a
   protected branch. The cycle is skipped and logged (`protected-branch`), and
   your files are left untouched. Work on a feature branch, or set
-  `protected_branches: []` to switch the protection off. `gitpilot status`
+  `protected_branches: []` to switch the protection off. `gitgatekeeper status`
   shows the current branch (with `↑N` for unpushed commits) and marks
-  protected ones. Run `gitpilot check` once before turning `auto_push` on.
+  protected ones. Run `gitgatekeeper check` once before turning `auto_push` on.
 - **Split commits.** One cycle can produce several commits: each module's code
   together with its tests, then documentation, then build/configuration files.
   Each commit gets its own message. If a group cannot be committed (for example
   a possible secret), the cycle stops there and the remaining files are retried
   next time. When there would be more than six groups (typical of layered
-  folders such as `Models/`, `Actions/`), GitPilot falls back to broad areas:
+  folders such as `Models/`, `Actions/`), GitGatekeeper falls back to broad areas:
   database, code, tests, docs, config. A single group means one commit.
 
 ### End-of-day commit
 
 Once a day, at `daily_commit_time` (local time, default `23:55` so the commit
-still lands on the day it is for), GitPilot looks at every project and runs the
+still lands on the day it is for), GitGatekeeper looks at every project and runs the
 normal commit cycle for those that:
 
 - have pending changes,
-- were worked on today (activity seen while GitPilot ran, or a changed file
+- were worked on today (activity seen while GitGatekeeper ran, or a changed file
   written today),
-- have no GitPilot commit yet today,
+- have no GitGatekeeper commit yet today,
 - are not on a protected branch.
 
 Everything else applies as always: split commits, the file limit, the secret
 scan and `auto_push`. It is on by default; set `daily_commit: false` globally or
 per project to turn it off. Apply a change to a running service with
-`gitpilot reload` (see [Reloading the configuration](#reloading-the-configuration)).
+`gitgatekeeper reload` (see [Reloading the configuration](#reloading-the-configuration)).
 
 ### Approving commits
 
-With `require_approval: true` (globally or per project) GitPilot does all the
+With `require_approval: true` (globally or per project) GitGatekeeper does all the
 work of a normal cycle (the same checks, the same message, the same split into
 groups) but stops short of committing. The prepared commits wait in the local
 history database:
 
 ```bash
-gitpilot pending --files      # what is waiting, with the files of each
-gitpilot approve 3            # commit proposal #3
-gitpilot approve --all        # commit everything that waits, oldest first
-gitpilot reject 4             # discard proposal #4; the files stay as they are
+gitgatekeeper pending --files      # what is waiting, with the files of each
+gitgatekeeper approve 3            # commit proposal #3
+gitgatekeeper approve --all        # commit everything that waits, oldest first
+gitgatekeeper reject 4             # discard proposal #4; the files stay as they are
 ```
 
 What approving guarantees:
 
 - The commit is made only if the files are **byte-for-byte what was proposed**
   and the repository is on the **same branch**. Otherwise nothing is committed
-  and the proposal is closed as stale; GitPilot prepares a new one at the next
+  and the proposal is closed as stale; GitGatekeeper prepares a new one at the next
   cycle.
 - The commit message is the one you were shown.
 - Every guard still applies at approval time: protected branches, the secret
@@ -217,8 +217,8 @@ What approving guarantees:
 A rejection holds until the files change: the same change set is not proposed
 again. Committing by hand closes the matching proposal on its own. Nothing is
 ever committed without your decision on a project that requires approval,
-including the end-of-day commit. `gitpilot status` tells you when commits are
-waiting. Apply a change to `require_approval` with `gitpilot reload`.
+including the end-of-day commit. `gitgatekeeper status` tells you when commits are
+waiting. Apply a change to `require_approval` with `gitgatekeeper reload`.
 
 ### Conflict markers
 
@@ -228,7 +228,7 @@ conflict. Resolve the file and the next cycle commits it.
 
 ### Secret scan and false positives
 
-Before every commit GitPilot scans the added lines. Well-known token formats
+Before every commit GitGatekeeper scans the added lines. Well-known token formats
 (AWS, GitHub, Slack, private keys, URLs with passwords) and secret-looking file
 names always stop the cycle, and so does a hard-coded `password = "..."`-style
 assignment. The log says where to look (`path:line (rule)`), never the value.
@@ -261,16 +261,16 @@ a local host (`localhost`, `127.0.0.1`, `host.docker.internal` or a bare service
 name such as `db`). A real-looking password on a public host stops the cycle
 anywhere, templates included.
 
-You rarely need to edit it by hand: `gitpilot add <path>` registers a repository.
+You rarely need to edit it by hand: `gitgatekeeper add <path>` registers a repository.
 Keep your real `config/projects.yaml` out of version control.
 
 ### Reloading the configuration
 
-After editing the file (or after `gitpilot add`, `remove`, `enable`, `disable`),
+After editing the file (or after `gitgatekeeper add`, `remove`, `enable`, `disable`),
 tell the running service to re-read it, without stopping:
 
 ```bash
-gitpilot reload
+gitgatekeeper reload
 ```
 
 - A file that cannot be read, or that enables no project, is **refused**: the
@@ -282,39 +282,40 @@ gitpilot reload
   history, the waiting approvals and the push retries are kept.
 - If the new watchers cannot start, the previous configuration is restored.
 - It works through `SIGUSR1`, sent only to a process that is verifiably
-  GitPilot. A service started before this feature existed does not know the
-  signal and would be killed by it, so `gitpilot reload` refuses and asks you to
+  GitGatekeeper. A service started before this feature existed does not know the
+  signal and would be killed by it, so `gitgatekeeper reload` refuses and asks you to
   restart it once.
 
-State (database, logs, locks, pid file) lives in `$GITPILOT_STATE_DIR`, else
-`$XDG_STATE_HOME/gitpilot`, else `~/.local/state/gitpilot`. Every command that
+State (database, logs, locks, pid file) lives in `$GITGATEKEEPER_STATE_DIR`, else
+`$XDG_STATE_HOME/gitgatekeeper`, else `~/.local/state/gitgatekeeper`. Every command that
 needs it also accepts `--state-dir`.
 
 ## Command line
 
 | Command | What it does |
 | --- | --- |
-| `gitpilot version` | Print the version. |
-| `gitpilot projects` | List registered projects and whether each path is a valid repository. |
-| `gitpilot init [--root PATH]... [--depth N] [--yes]` | First-time setup: find repositories under your code folders and register the ones you choose. |
-| `gitpilot add <path> [--name N]` | Register the repository that contains `<path>`. |
-| `gitpilot remove <name>` | Unregister a project. The repository is never touched. |
-| `gitpilot enable <name>` | Turn monitoring of a project on. |
-| `gitpilot disable <name>` | Turn monitoring of a project off. |
-| `gitpilot profile <name> [-p FILE]` | Show how GitPilot sees a project's architecture, and which module a file belongs to. |
-| `gitpilot start` | Run in the foreground until Ctrl+C or `gitpilot stop`. |
-| `gitpilot stop` | Ask the running instance to stop (SIGTERM only, never SIGKILL). |
-| `gitpilot check [name] [--offline]` | Read-only readiness check per project: Git identity, protected branch, upstream, `auto_push`, commits behind/ahead, each problem with the command that fixes it. Also asks the remote once (`git ls-remote`, never prompting) whether it is reachable and accepts you; `--offline` skips that. Exits 1 on a blocking problem. |
-| `gitpilot reload [--timeout S]` | Make the running service re-read its configuration without a restart. An invalid file is refused and the old configuration stays. |
-| `gitpilot status` | Whether it is running, and per project: state, idle time, time to next cycle, pending files, last commit. |
-| `gitpilot history [-p NAME] [-n N] [--files]` | Commits GitPilot made, and whether each was pushed. |
-| `gitpilot pending [-p NAME] [--files]` | Commits prepared and held for your approval (see [Approving commits](#approving-commits)). |
-| `gitpilot approve <id>... \| --all [-p NAME]` | Commit what was prepared, if the files are still exactly as proposed. |
-| `gitpilot reject <id>... \| --all [-p NAME]` | Discard prepared commits. Your files are not touched. |
-| `gitpilot service install [--no-start] [--force]` | Install and enable GitPilot as a systemd user service (see [below](#running-as-a-systemd-user-service)). |
-| `gitpilot service uninstall` | Stop, disable and remove that service. |
-| `gitpilot service status` | Whether the service is installed, enabled and running. |
-| `gitpilot logs [-p NAME] [--kind commit\|push] [-n N] [--raw]` | Recent cycle events; `--raw` tails the JSON log file. |
+| `gitgatekeeper version` | Print the version. |
+| `gitgatekeeper projects` | List registered projects and whether each path is a valid repository. |
+| `gitgatekeeper init [--root PATH]... [--depth N] [--yes]` | First-time setup: find repositories under your code folders and register the ones you choose. |
+| `gitgatekeeper migrate` | Copy your configuration and history from the old name (GitPilot). Copies only; never deletes. |
+| `gitgatekeeper add <path> [--name N]` | Register the repository that contains `<path>`. |
+| `gitgatekeeper remove <name>` | Unregister a project. The repository is never touched. |
+| `gitgatekeeper enable <name>` | Turn monitoring of a project on. |
+| `gitgatekeeper disable <name>` | Turn monitoring of a project off. |
+| `gitgatekeeper profile <name> [-p FILE]` | Show how GitGatekeeper sees a project's architecture, and which module a file belongs to. |
+| `gitgatekeeper start` | Run in the foreground until Ctrl+C or `gitgatekeeper stop`. |
+| `gitgatekeeper stop` | Ask the running instance to stop (SIGTERM only, never SIGKILL). |
+| `gitgatekeeper check [name] [--offline]` | Read-only readiness check per project: Git identity, protected branch, upstream, `auto_push`, commits behind/ahead, each problem with the command that fixes it. Also asks the remote once (`git ls-remote`, never prompting) whether it is reachable and accepts you; `--offline` skips that. Exits 1 on a blocking problem. |
+| `gitgatekeeper reload [--timeout S]` | Make the running service re-read its configuration without a restart. An invalid file is refused and the old configuration stays. |
+| `gitgatekeeper status` | Whether it is running, and per project: state, idle time, time to next cycle, pending files, last commit. |
+| `gitgatekeeper history [-p NAME] [-n N] [--files]` | Commits GitGatekeeper made, and whether each was pushed. |
+| `gitgatekeeper pending [-p NAME] [--files]` | Commits prepared and held for your approval (see [Approving commits](#approving-commits)). |
+| `gitgatekeeper approve <id>... \| --all [-p NAME]` | Commit what was prepared, if the files are still exactly as proposed. |
+| `gitgatekeeper reject <id>... \| --all [-p NAME]` | Discard prepared commits. Your files are not touched. |
+| `gitgatekeeper service install [--no-start] [--force]` | Install and enable GitGatekeeper as a systemd user service (see [below](#running-as-a-systemd-user-service)). |
+| `gitgatekeeper service uninstall` | Stop, disable and remove that service. |
+| `gitgatekeeper service status` | Whether the service is installed, enabled and running. |
+| `gitgatekeeper logs [-p NAME] [--kind commit\|push] [-n N] [--raw]` | Recent cycle events; `--raw` tails the JSON log file. |
 
 `start` runs in the foreground on purpose. To keep it running in the background
 use a supervisor such as systemd (below). Only one instance can run per state
@@ -323,74 +324,74 @@ directory.
 ## Running on Ubuntu
 
 ```bash
-cd ~/Agents/GitPilot
+cd ~/Agents/GitGatekeeper
 source .venv/bin/activate
 
-gitpilot add ~/projects/my-project
-gitpilot projects
-gitpilot start          # leave it running in a terminal
+gitgatekeeper add ~/projects/my-project
+gitgatekeeper projects
+gitgatekeeper start          # leave it running in a terminal
 ```
 
 In another terminal:
 
 ```bash
-gitpilot status
-gitpilot history
-gitpilot stop
+gitgatekeeper status
+gitgatekeeper history
+gitgatekeeper stop
 ```
 
 Try it on a throwaway repository first.
 
 ## Running as a systemd user service
 
-The easy way, after `gitpilot init`:
+The easy way, after `gitgatekeeper init`:
 
 ```bash
-gitpilot service install     # writes ~/.config/systemd/user/gitpilot.service, enables and starts it
-gitpilot service status
-gitpilot service uninstall   # stops, disables and removes it
+gitgatekeeper service install     # writes ~/.config/systemd/user/gitgatekeeper.service, enables and starts it
+gitgatekeeper service status
+gitgatekeeper service uninstall   # stops, disables and removes it
 ```
 
-`install` uses the `gitpilot` executable of the environment you run it from and
+`install` uses the `gitgatekeeper` executable of the environment you run it from and
 the configuration file in use, both as absolute paths, so run it with your
 virtualenv active. It writes only that one file under your own config directory
 (`$XDG_CONFIG_HOME/systemd/user`) and calls only `systemctl --user`. It refuses
 to replace a different unit unless you add `--force`, and refuses to start while
-a foreground `gitpilot start` is running (stop it first or use `--no-start`).
+a foreground `gitgatekeeper start` is running (stop it first or use `--no-start`).
 If it finds your desktop's SSH agent socket it adds `SSH_AUTH_SOCK` to the unit.
 It never changes anything system-wide. After you change the configuration, use
-`gitpilot reload`; after upgrading GitPilot, run `gitpilot service install
+`gitgatekeeper reload`; after upgrading GitGatekeeper, run `gitgatekeeper service install
 --force` only if the executable path changed.
 
-To manage the unit by hand instead, GitPilot ships a template,
-[`deploy/systemd/gitpilot.service`](deploy/systemd/gitpilot.service):
+To manage the unit by hand instead, GitGatekeeper ships a template,
+[`deploy/systemd/gitgatekeeper.service`](deploy/systemd/gitgatekeeper.service):
 
 ```bash
 mkdir -p ~/.config/systemd/user
-cp deploy/systemd/gitpilot.service ~/.config/systemd/user/gitpilot.service
-$EDITOR ~/.config/systemd/user/gitpilot.service   # check the two paths
+cp deploy/systemd/gitgatekeeper.service ~/.config/systemd/user/gitgatekeeper.service
+$EDITOR ~/.config/systemd/user/gitgatekeeper.service   # check the two paths
 
 systemctl --user daemon-reload
-systemctl --user enable --now gitpilot.service
-systemctl --user status gitpilot.service
+systemctl --user enable --now gitgatekeeper.service
+systemctl --user status gitgatekeeper.service
 ```
 
 To stop and remove it by hand:
 
 ```bash
-systemctl --user disable --now gitpilot.service
-rm ~/.config/systemd/user/gitpilot.service
+systemctl --user disable --now gitgatekeeper.service
+rm ~/.config/systemd/user/gitgatekeeper.service
 systemctl --user daemon-reload
 ```
 
 Notes:
 
 - By default a user service runs only while you are logged in. To keep it running
-  without a login session, run `loginctl enable-linger $USER` yourself; GitPilot
+  without a login session, run `loginctl enable-linger $USER` yourself; GitGatekeeper
   never does that.
-- GitPilot writes its own JSON log (`gitpilot logs --raw`), so `journalctl
-  --user -u gitpilot` shows little more than start and stop.
-- Pushing over SSH needs a key GitPilot can use without a prompt. GitPilot never
+- GitGatekeeper writes its own JSON log (`gitgatekeeper logs --raw`), so `journalctl
+  --user -u gitgatekeeper` shows little more than start and stop.
+- Pushing over SSH needs a key GitGatekeeper can use without a prompt. GitGatekeeper never
   asks for passwords and never changes your authentication setup. Either use a
   key without a passphrase for that remote, or uncomment the `SSH_AUTH_SOCK`
   line in the unit that matches your desktop's SSH agent (`service install`
@@ -416,8 +417,8 @@ These rules are enforced in code and covered by tests. They are not settings.
 **Your work stays yours**
 
 - Files you staged yourself (including partially staged files) are never added
-  to a GitPilot commit, and stay staged afterwards.
-- GitPilot commits only paths it selected, using literal pathspecs, so unusual
+  to a GitGatekeeper commit, and stay staged afterwards.
+- GitGatekeeper commits only paths it selected, using literal pathspecs, so unusual
   file names cannot widen a commit.
 - It does not assume every change in a repository belongs to it. When it cannot
   separate its changes safely, it skips the cycle and records the reason.
@@ -435,7 +436,7 @@ These rules are enforced in code and covered by tests. They are not settings.
 - Off by default (`auto_push: false`); enabled per project or globally.
 - Pushes only the current branch to its already configured upstream. It never
   creates an upstream, and skips when there is none or when the branch is behind.
-- Pushes only commits GitPilot itself recorded. Your own unpublished commits are
+- Pushes only commits GitGatekeeper itself recorded. Your own unpublished commits are
   never published by it.
 - Never changes your Git or SSH authentication configuration and never prompts.
   If a push fails, the local commit is kept.
@@ -447,7 +448,7 @@ These rules are enforced in code and covered by tests. They are not settings.
 - One lock per repository; a separate lock for push.
 - Duplicate-commit protection through a content fingerprint.
 - Single instance per state directory; `stop` signals only a process that holds
-  the instance lock and looks like GitPilot.
+  the instance lock and looks like GitGatekeeper.
 - State, log and database files are private (`0600`, directories `0700`).
 
 ## Commit messages
@@ -456,7 +457,7 @@ Messages follow Conventional Commits: `type(scope): subject`, plus a body that
 lists what changed in each file. They are built from what the diff and the code
 actually show, never from guesses:
 
-- **What changed.** For source files GitPilot finds the functions, classes and
+- **What changed.** For source files GitGatekeeper finds the functions, classes and
   methods that contain the changed lines (`Cart.total`), for stylesheets the
   selectors (`heatmap`, `stats`), and for Markdown the sections you edited.
 - **Where it changed.** The scope is the module that owns most of the change
@@ -483,7 +484,7 @@ fix(core): update ActivityService.streaks
 When nothing specific can be said, the message stays plain rather than invented.
 Secret files and lines are never read into a message.
 
-### Telling GitPilot about your architecture (optional)
+### Telling GitGatekeeper about your architecture (optional)
 
 Detection works without any setup. To name modules yourself, add a `modules`
 block to a project in `projects.yaml` (folder prefixes or globs, relative to the
@@ -498,19 +499,19 @@ projects:
       ui: [assets/css, resources/views]
 ```
 
-Check what GitPilot understood with:
+Check what GitGatekeeper understood with:
 
 ```bash
-gitpilot profile shop -p src/billing/tax.py -p assets/css/site.css
+gitgatekeeper profile shop -p src/billing/tax.py -p assets/css/site.css
 ```
 
 ## Data and logs
 
-- `gitpilot.db`: SQLite (WAL). Tables `commits` and `events`; old events are
+- `gitgatekeeper.db`: SQLite (WAL). Tables `commits` and `events`; old events are
   pruned automatically.
-- `logs/gitpilot.log`: JSON lines, rotated (5 MB x 3).
-- `status.json`: live snapshot used by `gitpilot status`; removed on stop.
-- `locks/`, `gitpilot.pid`: coordination files.
+- `logs/gitgatekeeper.log`: JSON lines, rotated (5 MB x 3).
+- `status.json`: live snapshot used by `gitgatekeeper status`; removed on stop.
+- `locks/`, `gitgatekeeper.pid`: coordination files.
 
 ## Tests
 
@@ -519,15 +520,15 @@ source .venv/bin/activate
 ruff check .
 ruff format --check .
 pytest -q
-pytest --cov=gitpilot --cov-report=term-missing   # coverage
+pytest --cov=gitgatekeeper --cov-report=term-missing   # coverage
 ```
 
 Tests use temporary directories and isolated repositories with a hermetic Git
-environment. They never touch your real repositories or your GitPilot state.
+environment. They never touch your real repositories or your GitGatekeeper state.
 
 Some tests guard the project's promises: no module may import network libraries,
 runtime dependencies are limited to `watchdog`, `pydantic`, `pyyaml`, `typer` and
-`rich`, and only the push engine (`git push`) and `gitpilot check` (`git ls-remote`,
+`rich`, and only the push engine (`git push`) and `gitgatekeeper check` (`git ls-remote`,
 read-only) may talk to a remote.
 
 ## Known limitations
@@ -536,10 +537,10 @@ read-only) may talk to a remote.
   15 and then every 30 minutes (six retries); other failures (rejected, auth,
   behind upstream) are not retried until the next cycle or restart.
 - Approval is local: there is no e-mail or phone notification for waiting
-  commits yet; look at `gitpilot pending` or `gitpilot status`.
+  commits yet; look at `gitgatekeeper pending` or `gitgatekeeper status`.
 - If the process dies between creating a commit and recording it, that commit is
-  left unrecorded. GitPilot will never push such a commit.
-- Idle time and countdowns in `gitpilot status` exist only while the service runs.
+  left unrecorded. GitGatekeeper will never push such a commit.
+- Idle time and countdowns in `gitgatekeeper status` exist only while the service runs.
 - Linux only.
 
 ## Roadmap

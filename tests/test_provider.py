@@ -4,8 +4,8 @@ import logging
 
 import pytest
 
-from gitpilot.git import ChangeType, DiffSummary
-from gitpilot.intelligence import (
+from gitgatekeeper.git import ChangeType, DiffSummary
+from gitgatekeeper.intelligence import (
     CommitMessage,
     CommitType,
     RuleBasedGenerator,

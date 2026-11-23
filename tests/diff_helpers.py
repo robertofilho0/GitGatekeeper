@@ -7,7 +7,7 @@ import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
-from gitpilot.git import ChangeType, FileDiff
+from gitgatekeeper.git import ChangeType, FileDiff
 
 
 def git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:

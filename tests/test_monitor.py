@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from gitpilot.core.events import ChangeKind, ProjectActivity
-from gitpilot.core.monitor import MonitoredProject, RepositoryMonitor
+from gitgatekeeper.core.events import ChangeKind, ProjectActivity
+from gitgatekeeper.core.monitor import MonitoredProject, RepositoryMonitor
 
 from .conftest import RepoFactory
 

@@ -4,20 +4,24 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from gitpilot.core import CommitEngine, Outcome
-from gitpilot.git import ChangeType, DiffSummary, FileDiff
-from gitpilot.intelligence import (
+from gitgatekeeper.core import CommitEngine, Outcome
+from gitgatekeeper.git import ChangeType, DiffSummary, FileDiff
+from gitgatekeeper.intelligence import (
     CommitType,
     RuleBasedGenerator,
     validate_message,
 )
-from gitpilot.intelligence.profile import ModuleRule, ProjectProfile, detect_profile
+from gitgatekeeper.intelligence.profile import (
+    ModuleRule,
+    ProjectProfile,
+    detect_profile,
+)
 
 from .conftest import RepoFactory
 from .diff_helpers import commit_all, fd, write
 
 A, M, D = ChangeType.ADDED, ChangeType.MODIFIED, ChangeType.DELETED
-PROFILE = ProjectProfile(python_packages=frozenset({"gitpilot"}))
+PROFILE = ProjectProfile(python_packages=frozenset({"gitgatekeeper"}))
 
 
 def gen(*files: FileDiff, profile: ProjectProfile | None = None):
@@ -217,14 +221,14 @@ def test_biggest_change_names_the_commit() -> None:
 
 
 def test_scope_comes_from_the_dominant_module() -> None:
-    core = fd("src/gitpilot/core/a.py", A, add=["x"] * 20)
-    git_ = fd("src/gitpilot/git/b.py", A, add=["x"] * 3)
+    core = fd("src/gitgatekeeper/core/a.py", A, add=["x"] * 20)
+    git_ = fd("src/gitgatekeeper/git/b.py", A, add=["x"] * 3)
     assert gen(core, git_, profile=PROFILE).scope == "core"
 
 
 def test_no_scope_when_no_module_dominates() -> None:
-    a = fd("src/gitpilot/core/a.py", A, add=["x"] * 10)
-    b = fd("src/gitpilot/git/b.py", A, add=["x"] * 10)
+    a = fd("src/gitgatekeeper/core/a.py", A, add=["x"] * 10)
+    b = fd("src/gitgatekeeper/git/b.py", A, add=["x"] * 10)
     assert gen(a, b, profile=PROFILE).scope is None
 
 
@@ -240,7 +244,7 @@ def test_user_modules_decide_the_scope() -> None:
 
 
 def test_without_a_profile_the_scope_is_the_old_directory_rule() -> None:
-    m = gen(fd("src/gitpilot/core/a.py", A, add=["x"]))
+    m = gen(fd("src/gitgatekeeper/core/a.py", A, add=["x"]))
     assert m.scope == "core"
 
 
@@ -351,7 +355,7 @@ def test_engine_falls_back_when_the_generator_factory_fails(
 
 
 def test_comment_only_change_is_docs_not_feat() -> None:
-    m = gen(fd("style.css", M, add=["/* teste do GitPilot */"]))
+    m = gen(fd("style.css", M, add=["/* teste do GitGatekeeper */"]))
     assert m.type is CommitType.DOCS
     assert m.header == "docs: update comments in style.css"
     assert "only comments changed" in m.reasons
@@ -397,8 +401,8 @@ def test_a_stylesheet_called_style_does_not_repeat_itself() -> None:
 
 
 def test_few_selectors_keep_their_full_names() -> None:
-    m = gen(fd("style.css", M, add=[".teste-gitpilot { color: red; }"]))
-    assert m.header == "feat: update teste-gitpilot styles"
+    m = gen(fd("style.css", M, add=[".teste-gitgatekeeper { color: red; }"]))
+    assert m.header == "feat: update teste-gitgatekeeper styles"
 
 
 def test_many_selectors_are_grouped_by_prefix() -> None:

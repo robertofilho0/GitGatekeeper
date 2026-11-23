@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from gitpilot.core.locking import LockHeldError, RepositoryLock, default_state_dir
+from gitgatekeeper.core.locking import LockHeldError, RepositoryLock, default_state_dir
 
 
 def test_lock_is_exclusive_for_the_same_repository(tmp_path: Path) -> None:
@@ -76,7 +76,7 @@ def test_lock_files_are_private_and_outside_the_repository(tmp_path: Path) -> No
 _HOLDER = """
 import sys, time
 from pathlib import Path
-from gitpilot.core.locking import RepositoryLock
+from gitgatekeeper.core.locking import RepositoryLock
 lock_dir, repo, marker = map(Path, sys.argv[1:4])
 with RepositoryLock(lock_dir, repo):
     marker.write_text("held")
@@ -88,9 +88,9 @@ def test_lock_is_held_across_processes_and_freed_when_the_holder_dies(
     tmp_path: Path,
 ) -> None:
     marker = tmp_path / "marker"
-    import gitpilot
+    import gitgatekeeper
 
-    env = {**os.environ, "PYTHONPATH": str(Path(gitpilot.__file__).parents[1])}
+    env = {**os.environ, "PYTHONPATH": str(Path(gitgatekeeper.__file__).parents[1])}
     proc = subprocess.Popen(
         [
             sys.executable,
@@ -120,13 +120,15 @@ def test_lock_is_held_across_processes_and_freed_when_the_holder_dies(
 
 
 def test_default_state_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.delenv("GITPILOT_STATE_DIR", raising=False)
+    monkeypatch.delenv("GITGATEKEEPER_STATE_DIR", raising=False)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
-    assert default_state_dir() == tmp_path / "xdg" / "gitpilot"
+    assert default_state_dir() == tmp_path / "xdg" / "gitgatekeeper"
     monkeypatch.delenv("XDG_STATE_HOME")
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    assert default_state_dir() == tmp_path / "home" / ".local" / "state" / "gitpilot"
-    monkeypatch.setenv("GITPILOT_STATE_DIR", str(tmp_path / "custom"))
+    assert (
+        default_state_dir() == tmp_path / "home" / ".local" / "state" / "gitgatekeeper"
+    )
+    monkeypatch.setenv("GITGATEKEEPER_STATE_DIR", str(tmp_path / "custom"))
     assert default_state_dir() == tmp_path / "custom"
 
 

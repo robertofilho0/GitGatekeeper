@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from gitpilot.logging_setup import (
+from gitgatekeeper.logging_setup import (
     configure_logging,
     log_file_path,
     parse_level,
@@ -23,7 +23,7 @@ def _clean() -> Iterator[None]:
     reset_logging()
     yield
     reset_logging()
-    logging.getLogger("gitpilot").setLevel(logging.NOTSET)
+    logging.getLogger("gitgatekeeper").setLevel(logging.NOTSET)
 
 
 def _lines(path: Path) -> list[dict[str, str]]:
@@ -32,19 +32,19 @@ def _lines(path: Path) -> list[dict[str, str]]:
 
 def test_writes_json_lines(tmp_path: Path) -> None:
     path = configure_logging(tmp_path)
-    logging.getLogger("gitpilot.test").info("hello %s", "world")
-    for handler in logging.getLogger("gitpilot").handlers:
+    logging.getLogger("gitgatekeeper.test").info("hello %s", "world")
+    for handler in logging.getLogger("gitgatekeeper").handlers:
         handler.flush()
     [entry] = _lines(path)
     assert entry["message"] == "hello world"
     assert entry["level"] == "INFO"
-    assert entry["logger"] == "gitpilot.test"
+    assert entry["logger"] == "gitgatekeeper.test"
     assert entry["ts"].endswith("+00:00")
 
 
 def test_level_filters(tmp_path: Path) -> None:
     path = configure_logging(tmp_path, "WARNING")
-    log = logging.getLogger("gitpilot.test")
+    log = logging.getLogger("gitgatekeeper.test")
     log.info("quiet")
     log.warning("loud")
     assert [e["message"] for e in _lines(path)] == ["loud"]
@@ -60,7 +60,7 @@ def test_credentials_in_urls_are_masked_in_messages_and_tracebacks(
     tmp_path: Path,
 ) -> None:
     path = configure_logging(tmp_path)
-    log = logging.getLogger("gitpilot.test")
+    log = logging.getLogger("gitgatekeeper.test")
     log.error("push to %s failed", "https://bob:s3cr3tpass@example.com/r.git")
     try:
         raise RuntimeError("cannot reach https://bob:s3cr3tpass@example.com/r.git")
@@ -74,16 +74,16 @@ def test_credentials_in_urls_are_masked_in_messages_and_tracebacks(
 def test_configuring_twice_does_not_duplicate_lines(tmp_path: Path) -> None:
     configure_logging(tmp_path)
     path = configure_logging(tmp_path)
-    logging.getLogger("gitpilot.test").info("once")
+    logging.getLogger("gitgatekeeper.test").info("once")
     assert len(_lines(path)) == 1
-    assert len(logging.getLogger("gitpilot").handlers) == 1
+    assert len(logging.getLogger("gitgatekeeper").handlers) == 1
 
 
 def test_console_handler_is_optional_and_masks(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     configure_logging(tmp_path, console=True)
-    logging.getLogger("gitpilot.test").warning("see https://u:topsecret@h.io/x")
+    logging.getLogger("gitgatekeeper.test").warning("see https://u:topsecret@h.io/x")
     err = capsys.readouterr().err
     assert "topsecret" not in err
     assert "h.io" in err
@@ -91,13 +91,13 @@ def test_console_handler_is_optional_and_masks(
 
 def test_reset_removes_only_our_handlers(tmp_path: Path) -> None:
     other = logging.NullHandler()
-    logging.getLogger("gitpilot").addHandler(other)
+    logging.getLogger("gitgatekeeper").addHandler(other)
     try:
         configure_logging(tmp_path)
         reset_logging()
-        assert logging.getLogger("gitpilot").handlers == [other]
+        assert logging.getLogger("gitgatekeeper").handlers == [other]
     finally:
-        logging.getLogger("gitpilot").removeHandler(other)
+        logging.getLogger("gitgatekeeper").removeHandler(other)
 
 
 def test_parse_level() -> None:
@@ -128,12 +128,12 @@ def test_read_log_tail(tmp_path: Path) -> None:
 def test_rotation_keeps_the_log_bounded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("gitpilot.logging_setup.MAX_LOG_BYTES", 2000)
+    monkeypatch.setattr("gitgatekeeper.logging_setup.MAX_LOG_BYTES", 2000)
     path = configure_logging(tmp_path)
-    log = logging.getLogger("gitpilot.test")
+    log = logging.getLogger("gitgatekeeper.test")
     for i in range(200):
         log.info("entry %d %s", i, "x" * 50)
-    files = sorted(path.parent.glob("gitpilot.log*"))
+    files = sorted(path.parent.glob("gitgatekeeper.log*"))
     assert 1 < len(files) <= 4
     assert all(f.stat().st_size < 4000 for f in files)
 
@@ -141,11 +141,11 @@ def test_rotation_keeps_the_log_bounded(
 @pytest.mark.parametrize(
     "module",
     [
-        "gitpilot.storage",
-        "gitpilot.core",
-        "gitpilot.core.service",
-        "gitpilot.logging_setup",
-        "gitpilot.cli.main",
+        "gitgatekeeper.storage",
+        "gitgatekeeper.core",
+        "gitgatekeeper.core.service",
+        "gitgatekeeper.logging_setup",
+        "gitgatekeeper.cli.main",
     ],
 )
 def test_every_module_imports_first_in_a_fresh_interpreter(module: str) -> None:

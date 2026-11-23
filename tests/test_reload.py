@@ -1,4 +1,4 @@
-"""Reloading the configuration of a running service, and `gitpilot reload`."""
+"""Reloading the configuration of a running service, and `gitgatekeeper reload`."""
 
 from __future__ import annotations
 
@@ -13,13 +13,13 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from gitpilot.cli import main as cli
-from gitpilot.cli.main import app
-from gitpilot.config import AppConfig, ConfigError, ProjectConfig, save_config
-from gitpilot.core import InstanceLock
-from gitpilot.core.commit_engine import Outcome
-from gitpilot.core.instance import SignalOutcome, signal_running
-from gitpilot.core.service import GitPilotService, read_status, status_path
+from gitgatekeeper.cli import main as cli
+from gitgatekeeper.cli.main import app
+from gitgatekeeper.config import AppConfig, ConfigError, ProjectConfig, save_config
+from gitgatekeeper.core import InstanceLock
+from gitgatekeeper.core.commit_engine import Outcome
+from gitgatekeeper.core.instance import SignalOutcome, signal_running
+from gitgatekeeper.core.service import GitGatekeeperService, read_status, status_path
 
 from .conftest import RepoFactory
 from .diff_helpers import git, write
@@ -66,10 +66,10 @@ class Source:
 
 def make(
     state: Path, source: Source, *, fixed: bool = True, **options: object
-) -> GitPilotService:
+) -> GitGatekeeperService:
     config = source()
     thresholds = {p.name: QUIET for p in config.projects} if fixed else None
-    return GitPilotService(
+    return GitGatekeeperService(
         config,
         state_dir=state,
         config_loader=source,
@@ -98,7 +98,7 @@ def watching(state: Path) -> dict[str, bool]:
 def test_a_service_without_a_loader_says_it_cannot_reload(
     repo: Path, state: Path
 ) -> None:
-    service = GitPilotService(cfg(proj(repo)), state_dir=state)
+    service = GitGatekeeperService(cfg(proj(repo)), state_dir=state)
     result = service.reload()
     assert not result.ok
     assert "cannot reload" in result.detail
@@ -337,9 +337,9 @@ def test_signalling_without_an_instance_does_nothing(state: Path) -> None:
     assert sent == []
 
 
-def test_signalling_refuses_a_process_that_is_not_gitpilot(state: Path) -> None:
+def test_signalling_refuses_a_process_that_is_not_gitgatekeeper(state: Path) -> None:
     sent: list[int] = []
-    with InstanceLock(state):  # this process is pytest, not GitPilot
+    with InstanceLock(state):  # this process is pytest, not GitGatekeeper
         outcome, pid = signal_running(
             state, 10, signaller=lambda p, s: sent.append(s) or None
         )
@@ -350,7 +350,9 @@ def test_signalling_refuses_a_process_that_is_not_gitpilot(state: Path) -> None:
 def test_signalling_reports_a_missing_permission(
     state: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("gitpilot.core.instance.looks_like_gitpilot", lambda p: True)
+    monkeypatch.setattr(
+        "gitgatekeeper.core.instance.looks_like_gitgatekeeper", lambda p: True
+    )
 
     def deny(pid: int, signum: int) -> None:
         raise PermissionError
@@ -360,10 +362,12 @@ def test_signalling_reports_a_missing_permission(
     assert outcome is SignalOutcome.NO_PERMISSION
 
 
-def test_signalling_sends_to_a_gitpilot_process(
+def test_signalling_sends_to_a_gitgatekeeper_process(
     state: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("gitpilot.core.instance.looks_like_gitpilot", lambda p: True)
+    monkeypatch.setattr(
+        "gitgatekeeper.core.instance.looks_like_gitgatekeeper", lambda p: True
+    )
     sent: list[tuple[int, int]] = []
     with InstanceLock(state):
         outcome, pid = signal_running(
@@ -395,17 +399,17 @@ def test_reload_refuses_an_instance_that_predates_it(state: Path) -> None:
     assert "before `reload` existed" in result.output
 
 
-def test_reload_never_signals_something_that_is_not_gitpilot(state: Path) -> None:
+def test_reload_never_signals_something_that_is_not_gitgatekeeper(state: Path) -> None:
     put_status(state, reload_supported=True, reload=None, projects=[])
     with InstanceLock(state):
         result = runner.invoke(app, ["reload", "--state-dir", str(state)])
     assert result.exit_code == 1
-    assert "does not look like GitPilot" in result.output
+    assert "does not look like GitGatekeeper" in result.output
 
 
 @pytest.fixture
 def fake_service(state: Path, monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
-    """Pretend a GitPilot answers the signal by publishing ``answer``."""
+    """Pretend a GitGatekeeper answers the signal by publishing ``answer``."""
 
     def install(answer: dict[str, object] | None) -> list[int]:
         sent: list[int] = []
@@ -474,8 +478,8 @@ def test_real_process_reload(
 ) -> None:
     config_path = tmp_path / "projects.yaml"
     save_config(cfg(proj(repo), inactivity_minutes=1), config_path)
-    env = {**os.environ, "GITPILOT_STATE_DIR": str(state)}
-    base = [sys.executable, "-m", "gitpilot.cli.main"]
+    env = {**os.environ, "GITGATEKEEPER_STATE_DIR": str(state)}
+    base = [sys.executable, "-m", "gitgatekeeper.cli.main"]
     proc = subprocess.Popen(
         [*base, "start", "--config", str(config_path)],
         env=env,

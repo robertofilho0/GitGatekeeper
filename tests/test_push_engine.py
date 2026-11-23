@@ -13,8 +13,8 @@ from typing import Any
 
 import pytest
 
-from gitpilot.core.locking import RepositoryLock
-from gitpilot.core.push_engine import (
+from gitgatekeeper.core.locking import RepositoryLock
+from gitgatekeeper.core.push_engine import (
     PushEngine,
     PushOutcome,
     PushReason,
@@ -406,7 +406,7 @@ def test_timeout_must_be_positive(engine: EngineFactory) -> None:
 def test_foreign_commits_are_never_published(pair: Pair, engine: EngineFactory) -> None:
     repo, remote = pair
     before = remote_ref(remote)
-    mine = new_commit(repo, "gitpilot.txt")
+    mine = new_commit(repo, "gitgatekeeper.txt")
     users = new_commit(repo, "users-wip.txt")
     seen: list[str] = []
 

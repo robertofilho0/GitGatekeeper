@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from gitpilot.git import read_staged_diff
-from gitpilot.intelligence import (
+from gitgatekeeper.git import read_staged_diff
+from gitgatekeeper.intelligence import (
     CommitType,
     generate_commit_message,
     validate_message,

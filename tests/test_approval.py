@@ -8,21 +8,21 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from gitpilot.cli import main as cli
-from gitpilot.cli.main import app
-from gitpilot.config import AppConfig, ProjectConfig, save_config
-from gitpilot.core.commit_engine import (
+from gitgatekeeper.cli import main as cli
+from gitgatekeeper.cli.main import app
+from gitgatekeeper.config import AppConfig, ProjectConfig, save_config
+from gitgatekeeper.core.commit_engine import (
     Approval,
     CommitEngine,
     CommitResult,
     Outcome,
     Reason,
 )
-from gitpilot.core.push_engine import PushOutcome
-from gitpilot.core.service import GitPilotService, ServiceError, history_path
-from gitpilot.intelligence import CommitMessage, CommitType
-from gitpilot.logging_setup import reset_logging
-from gitpilot.storage import HistoryRecorder, HistoryStore
+from gitgatekeeper.core.push_engine import PushOutcome
+from gitgatekeeper.core.service import GitGatekeeperService, ServiceError, history_path
+from gitgatekeeper.intelligence import CommitMessage, CommitType
+from gitgatekeeper.logging_setup import reset_logging
+from gitgatekeeper.storage import HistoryRecorder, HistoryStore
 
 from .conftest import RepoFactory
 from .diff_helpers import commit_all, git, write
@@ -388,7 +388,7 @@ def test_pending_is_oldest_first_and_filters_by_project(store: HistoryStore) -> 
 def test_an_existing_history_database_gains_the_table_untouched(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from gitpilot.storage import database as database_module
+    from gitgatekeeper.storage import database as database_module
 
     path = tmp_path / "old.db"
     monkeypatch.setattr(database_module, "SCHEMA_VERSION", 1)
@@ -475,12 +475,14 @@ def test_require_approval_defaults_to_off_and_can_be_overridden(tmp_path: Path) 
 # -- service -----------------------------------------------------------------------
 
 
-def make_service(repo: Path, state: Path, **project_options: object) -> GitPilotService:
+def make_service(
+    repo: Path, state: Path, **project_options: object
+) -> GitGatekeeperService:
     config = AppConfig(
         protected_branches=[],
         projects=[ProjectConfig(name="proj", path=repo, **project_options)],  # type: ignore[arg-type]
     )
-    return GitPilotService(config, state_dir=state)
+    return GitGatekeeperService(config, state_dir=state)
 
 
 def with_remote(repo: Path, tmp_path: Path) -> Path:
@@ -541,7 +543,7 @@ def test_a_project_can_opt_out_of_a_global_approval(repo: Path, state: Path) -> 
         protected_branches=[],
         projects=[ProjectConfig(name="proj", path=repo, require_approval=False)],
     )
-    service = GitPilotService(config, state_dir=state)
+    service = GitGatekeeperService(config, state_dir=state)
     write(repo, "feature.py", "x = 1\n")
     assert service.process("proj").commit.outcome is Outcome.COMMITTED
 
@@ -633,7 +635,7 @@ def held_repo(repo: Path, state: Path, tmp_path: Path) -> list[str]:
         ),
         config_file,
     )
-    service = GitPilotService(
+    service = GitGatekeeperService(
         AppConfig(
             protected_branches=[],
             projects=[ProjectConfig(name="proj", path=repo, require_approval=True)],
@@ -655,7 +657,7 @@ def test_pending_lists_what_waits(held_repo: list[str], state: Path) -> None:
     result = runner.invoke(app, ["pending", "--files", "--state-dir", str(state)])
     assert result.exit_code == 0
     assert "feature.py" in result.output
-    assert "gitpilot approve" in result.output
+    assert "gitgatekeeper approve" in result.output
 
 
 def test_status_mentions_waiting_commits(held_repo: list[str]) -> None:
@@ -740,7 +742,7 @@ def test_a_rejected_change_is_not_proposed_again(
     held_repo: list[str], repo: Path, state: Path
 ) -> None:
     runner.invoke(app, ["reject", "1", "--state-dir", str(state)])
-    service = GitPilotService(
+    service = GitGatekeeperService(
         AppConfig(
             protected_branches=[],
             projects=[ProjectConfig(name="proj", path=repo, require_approval=True)],

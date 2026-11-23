@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from gitpilot.storage import database as database_module
-from gitpilot.storage.database import SCHEMA_VERSION, Database, StorageError
+from gitgatekeeper.storage import database as database_module
+from gitgatekeeper.storage.database import SCHEMA_VERSION, Database, StorageError
 
 
 @pytest.fixture
@@ -58,7 +58,7 @@ def test_existing_file_permissions_are_not_loosened(tmp_path: Path) -> None:
 def test_database_from_a_newer_version_is_refused_untouched(db: Database) -> None:
     with db.connection() as connection:
         connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 5}")
-    with pytest.raises(StorageError, match="newer GitPilot"):
+    with pytest.raises(StorageError, match="newer GitGatekeeper"):
         db.initialize()
     with db.connection() as connection:
         assert (
@@ -159,15 +159,15 @@ def test_readers_are_not_blocked_by_a_writer(db: Database) -> None:
 
 
 def test_several_processes_can_initialize_the_same_file_at_once(tmp_path: Path) -> None:
-    import gitpilot
+    import gitgatekeeper
 
     path = tmp_path / "shared" / "history.db"
     code = (
         "import sys; from pathlib import Path; "
-        "from gitpilot.storage.database import Database; "
+        "from gitgatekeeper.storage.database import Database; "
         "Database(Path(sys.argv[1])).initialize()"
     )
-    env = {**os.environ, "PYTHONPATH": str(Path(gitpilot.__file__).parents[1])}
+    env = {**os.environ, "PYTHONPATH": str(Path(gitgatekeeper.__file__).parents[1])}
     procs = [
         subprocess.Popen([sys.executable, "-c", code, str(path)], env=env)
         for _ in range(5)

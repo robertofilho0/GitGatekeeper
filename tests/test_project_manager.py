@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from gitpilot.config import ConfigError, load_config
-from gitpilot.core import ProjectError, ProjectManager
+from gitgatekeeper.config import ConfigError, load_config
+from gitgatekeeper.core import ProjectError, ProjectManager
 
 from .conftest import RepoFactory
 

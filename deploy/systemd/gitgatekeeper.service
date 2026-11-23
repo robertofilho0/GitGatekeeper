@@ -1,0 +1,34 @@
+# GitGatekeeper - systemd *user* unit (template).
+#
+# Nothing installs this file for you. Review it, adjust the two paths below,
+# then follow "Running as a systemd user service" in the README.
+#
+#   ExecStart  absolute path of the gitgatekeeper executable of your virtualenv
+#   --config   absolute path of your projects.yaml
+#
+# %h expands to your home directory.
+
+[Unit]
+Description=GitGatekeeper - Git automation agent
+Documentation=https://github.com/robertofilho0/GitGatekeeper
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=%h/Agents/GitGatekeeper/.venv/bin/gitgatekeeper start --config %h/Agents/GitGatekeeper/config/projects.yaml
+Restart=on-failure
+RestartSec=10
+# GitGatekeeper finishes the cycle in progress on SIGTERM; give it time before systemd
+# escalates to SIGKILL.
+TimeoutStopSec=60
+Environment=PYTHONUNBUFFERED=1
+# Optional: let `git push` over SSH reach your agent. Uncomment ONE line that
+# matches your desktop (Ubuntu 24.04 uses gcr-ssh-agent by default):
+#Environment=SSH_AUTH_SOCK=%t/gcr/ssh
+#Environment=SSH_AUTH_SOCK=%t/keyring/ssh
+NoNewPrivileges=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=default.target

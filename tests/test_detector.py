@@ -14,10 +14,10 @@ from pathlib import Path
 
 import pytest
 
-from gitpilot.core.detector import InactivityDetector
-from gitpilot.core.events import ChangeKind, FileChange, ProjectActivity
-from gitpilot.core.inactivity import ProjectState
-from gitpilot.core.monitor import MonitoredProject, RepositoryMonitor
+from gitgatekeeper.core.detector import InactivityDetector
+from gitgatekeeper.core.events import ChangeKind, FileChange, ProjectActivity
+from gitgatekeeper.core.inactivity import ProjectState
+from gitgatekeeper.core.monitor import MonitoredProject, RepositoryMonitor
 
 from .conftest import RepoFactory
 

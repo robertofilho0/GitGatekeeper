@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from gitpilot.git import is_sensitive_path
-from gitpilot.git.sensitive import is_lockfile
+from gitgatekeeper.git import is_sensitive_path
+from gitgatekeeper.git.sensitive import is_lockfile
 
 
 @pytest.mark.parametrize(

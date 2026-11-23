@@ -9,10 +9,10 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from gitpilot.config import AppConfig, ProjectConfig
-from gitpilot.config.loader import load_config, save_config
-from gitpilot.core.service import GitPilotService
-from gitpilot.storage import HistoryStore
+from gitgatekeeper.config import AppConfig, ProjectConfig
+from gitgatekeeper.config.loader import load_config, save_config
+from gitgatekeeper.core.service import GitGatekeeperService
+from gitgatekeeper.storage import HistoryStore
 
 from .conftest import RepoFactory
 from .diff_helpers import commit_all, git, write
@@ -29,10 +29,10 @@ def repo(make_repo: RepoFactory) -> Path:
     return path
 
 
-def make(repo: Path, tmp_path: Path, **config: object) -> GitPilotService:
+def make(repo: Path, tmp_path: Path, **config: object) -> GitGatekeeperService:
     project = ProjectConfig(name="p", path=repo)
     cfg = AppConfig(projects=[project], **config)  # type: ignore[arg-type]
-    return GitPilotService(cfg, state_dir=tmp_path / "state")
+    return GitGatekeeperService(cfg, state_dir=tmp_path / "state")
 
 
 def count(repo: Path) -> int:
@@ -232,7 +232,7 @@ def test_activity_from_yesterday_does_not_count(repo: Path, tmp_path: Path) -> N
 def test_a_project_can_opt_out(repo: Path, tmp_path: Path) -> None:
     write(repo, "a.txt", "a\n")
     project = ProjectConfig(name="p", path=repo, daily_commit=False)
-    service = GitPilotService(
+    service = GitGatekeeperService(
         AppConfig(projects=[project]), state_dir=tmp_path / "state"
     )
     assert service.run_daily_commit(now()) == []
@@ -253,7 +253,7 @@ def test_one_failing_project_does_not_stop_the_others(
         write(path, "a.txt", "a\n")
         paths.append(path)
     projects = [ProjectConfig(name=p.name, path=p) for p in paths]
-    service = GitPilotService(
+    service = GitGatekeeperService(
         AppConfig(projects=projects), state_dir=tmp_path / "state"
     )
     real = service.process

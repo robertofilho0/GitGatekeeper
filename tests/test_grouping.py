@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from gitpilot.core.grouping import MAX_GROUPS, group_paths, kind_of
+from gitgatekeeper.core.grouping import MAX_GROUPS, group_paths, kind_of
 
 
 def module_of(path: str) -> str | None:
@@ -127,7 +127,7 @@ def test_layered_project_falls_back_to_broad_areas_not_one_commit() -> None:
     ],
 )
 def test_coarse_kind(path: str, area: str) -> None:
-    from gitpilot.core.grouping import coarse_kind
+    from gitgatekeeper.core.grouping import coarse_kind
 
     assert coarse_kind(path) == area
 

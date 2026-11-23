@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from gitpilot.git import GitError, find_ignored
+from gitgatekeeper.git import GitError, find_ignored
 
 from .conftest import RepoFactory, run_git
 

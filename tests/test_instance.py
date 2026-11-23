@@ -12,11 +12,11 @@ from pathlib import Path
 
 import pytest
 
-from gitpilot.core.instance import (
+from gitgatekeeper.core.instance import (
     AlreadyRunningError,
     InstanceLock,
     StopOutcome,
-    looks_like_gitpilot,
+    looks_like_gitgatekeeper,
     running_pid,
     stop_running,
 )
@@ -58,7 +58,7 @@ def test_state_dir_and_pid_file_are_private(tmp_path: Path) -> None:
 
 
 def test_a_stale_pid_file_does_not_count_as_running(tmp_path: Path) -> None:
-    (tmp_path / "gitpilot.pid").write_text("999999\n")
+    (tmp_path / "gitgatekeeper.pid").write_text("999999\n")
     assert running_pid(tmp_path) is None
     with InstanceLock(tmp_path):  # a crashed run never blocks the next one
         assert running_pid(tmp_path) == os.getpid()
@@ -69,7 +69,7 @@ def test_lock_dies_with_the_process(tmp_path: Path) -> None:
         """
         import sys, time
         from pathlib import Path
-        from gitpilot.core.instance import InstanceLock
+        from gitgatekeeper.core.instance import InstanceLock
         InstanceLock(Path(sys.argv[1])).acquire()
         print("ready", flush=True)
         time.sleep(60)
@@ -97,26 +97,26 @@ def test_lock_dies_with_the_process(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("argv", "expected"),
     [
-        (["/home/u/.venv/bin/gitpilot", "start"], True),
-        (["/usr/bin/python3", "/home/u/.venv/bin/gitpilot", "start"], True),
-        (["python", "-m", "gitpilot.cli.main", "start"], True),
+        (["/home/u/.venv/bin/gitgatekeeper", "start"], True),
+        (["/usr/bin/python3", "/home/u/.venv/bin/gitgatekeeper", "start"], True),
+        (["python", "-m", "gitgatekeeper.cli.main", "start"], True),
         (["/usr/bin/sleep", "100"], False),
         (["vim", "notes.txt"], False),
-        (["python", "-c", "from gitpilot.cli.main import app; app()"], True),
-        # unrelated programs that merely live under a folder named GitPilot
+        (["python", "-c", "from gitgatekeeper.cli.main import app; app()"], True),
+        # unrelated programs that merely live under a folder named GitGatekeeper
         (
             [
-                "/home/u/Agents/GitPilot/.venv/bin/python",
-                "/home/u/Agents/GitPilot/.venv/bin/pytest",
+                "/home/u/Agents/GitGatekeeper/.venv/bin/python",
+                "/home/u/Agents/GitGatekeeper/.venv/bin/pytest",
                 "-q",
             ],
             False,
         ),
-        (["python", "-m", "pytest", "/home/u/GitPilot/tests"], False),
-        (["vim", "/home/u/GitPilot/README.md"], False),
+        (["python", "-m", "pytest", "/home/u/GitGatekeeper/tests"], False),
+        (["vim", "/home/u/GitGatekeeper/README.md"], False),
     ],
 )
-def test_looks_like_gitpilot(
+def test_looks_like_gitgatekeeper(
     argv: list[str], expected: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     raw = b"\0".join(a.encode() for a in argv) + b"\0"
@@ -126,15 +126,15 @@ def test_looks_like_gitpilot(
         return raw if str(self) == "/proc/4242/cmdline" else real_read_bytes(self)
 
     monkeypatch.setattr(Path, "read_bytes", fake)
-    assert looks_like_gitpilot(4242) is expected
+    assert looks_like_gitgatekeeper(4242) is expected
 
 
-def test_unknown_process_is_not_gitpilot() -> None:
-    assert looks_like_gitpilot(2**22 + 12345) is False
+def test_unknown_process_is_not_gitgatekeeper() -> None:
+    assert looks_like_gitgatekeeper(2**22 + 12345) is False
 
 
-def test_stop_refuses_a_process_that_is_not_gitpilot(tmp_path: Path) -> None:
-    # This test process holds the lock, but pytest does not look like GitPilot.
+def test_stop_refuses_a_process_that_is_not_gitgatekeeper(tmp_path: Path) -> None:
+    # This test process holds the lock, but pytest does not look like GitGatekeeper.
     sent: list[tuple[int, int]] = []
     with InstanceLock(tmp_path):
         outcome, pid = stop_running(
@@ -145,8 +145,8 @@ def test_stop_refuses_a_process_that_is_not_gitpilot(tmp_path: Path) -> None:
 
 
 def test_stop_refuses_pid_zero_and_one(tmp_path: Path) -> None:
-    (tmp_path / "gitpilot.pid").write_text("1\n")
-    fd = os.open(tmp_path / "gitpilot.pid", os.O_RDWR)
+    (tmp_path / "gitgatekeeper.pid").write_text("1\n")
+    fd = os.open(tmp_path / "gitgatekeeper.pid", os.O_RDWR)
     import fcntl
 
     fcntl.flock(fd, fcntl.LOCK_EX)
@@ -159,14 +159,16 @@ def test_stop_refuses_pid_zero_and_one(tmp_path: Path) -> None:
         os.close(fd)
 
 
-def _fake_gitpilot(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("gitpilot.core.instance.looks_like_gitpilot", lambda pid: True)
+def _fake_gitgatekeeper(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "gitgatekeeper.core.instance.looks_like_gitgatekeeper", lambda pid: True
+    )
 
 
 def test_stop_sends_sigterm_only_and_waits(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _fake_gitpilot(monkeypatch)
+    _fake_gitgatekeeper(monkeypatch)
     sent: list[tuple[int, int]] = []
     now = [0.0]
     lock = InstanceLock(tmp_path)
@@ -190,7 +192,7 @@ def test_stop_sends_sigterm_only_and_waits(
 def test_stop_times_out_without_escalating(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _fake_gitpilot(monkeypatch)
+    _fake_gitgatekeeper(monkeypatch)
     sent: list[int] = []
     now = [0.0]
 
@@ -212,7 +214,7 @@ def test_stop_times_out_without_escalating(
 def test_stop_reports_missing_permission(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _fake_gitpilot(monkeypatch)
+    _fake_gitgatekeeper(monkeypatch)
 
     def deny(pid: int, sig: int) -> None:
         raise PermissionError
@@ -225,7 +227,7 @@ def test_stop_reports_missing_permission(
 def test_stop_treats_a_vanished_process_as_stopped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _fake_gitpilot(monkeypatch)
+    _fake_gitgatekeeper(monkeypatch)
 
     def gone(pid: int, sig: int) -> None:
         raise ProcessLookupError
@@ -238,7 +240,7 @@ def test_stop_treats_a_vanished_process_as_stopped(
 def test_stop_is_quick_when_the_process_exits_at_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _fake_gitpilot(monkeypatch)
+    _fake_gitgatekeeper(monkeypatch)
     lock = InstanceLock(tmp_path)
     lock.acquire()
     started = time.monotonic()

@@ -14,13 +14,13 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from gitpilot.cli import main as cli
-from gitpilot.cli.main import app
-from gitpilot.config import AppConfig, ProjectConfig, save_config
-from gitpilot.core import InstanceLock
-from gitpilot.core.service import GitPilotService, history_path, status_path
-from gitpilot.logging_setup import log_file_path, reset_logging
-from gitpilot.storage import HistoryStore
+from gitgatekeeper.cli import main as cli
+from gitgatekeeper.cli.main import app
+from gitgatekeeper.config import AppConfig, ProjectConfig, save_config
+from gitgatekeeper.core import InstanceLock
+from gitgatekeeper.core.service import GitGatekeeperService, history_path, status_path
+from gitgatekeeper.logging_setup import log_file_path, reset_logging
+from gitgatekeeper.storage import HistoryStore
 
 from .conftest import RepoFactory
 from .diff_helpers import commit_all, git, write
@@ -74,8 +74,8 @@ def store(state: Path) -> HistoryStore:
 
 
 def seed_commit(state: Path, repo: Path, *, pushed: bool = False) -> str:
-    from gitpilot.core import CommitEngine
-    from gitpilot.storage import HistoryRecorder
+    from gitgatekeeper.core import CommitEngine
+    from gitgatekeeper.storage import HistoryRecorder
 
     write(repo, "feature.py", "x = 1\n")
     st = store(state)
@@ -290,7 +290,7 @@ def test_stop_refuses_to_signal_a_foreign_process(
 ) -> None:
     sent: list[int] = []
     monkeypatch.setattr(os, "kill", lambda pid, sig: sent.append(pid))
-    with InstanceLock(state):  # held by pytest, which is not GitPilot
+    with InstanceLock(state):  # held by pytest, which is not GitGatekeeper
         result = runner.invoke(app, ["stop", *sopts])
     assert result.exit_code == 1
     assert "refusing" in result.output
@@ -347,7 +347,7 @@ def test_start_refuses_when_already_running(
         result = runner.invoke(app, ["start", *opts])
     assert result.exit_code == 1
     assert "already running" in result.output
-    assert "gitpilot stop" in result.output
+    assert "gitgatekeeper stop" in result.output
     assert "running (logs" not in result.output  # no banner before the refusal
 
 
@@ -355,10 +355,10 @@ def test_start_runs_until_stopped_and_restores_signal_handlers(
     opts: list[str], config_path: Path, repo: Path, state: Path
 ) -> None:
     register(config_path, repo)
-    holder: list[GitPilotService] = []
+    holder: list[GitGatekeeperService] = []
     real = cli._build_service
 
-    def build(config: Path | None, st: Path) -> GitPilotService:
+    def build(config: Path | None, st: Path) -> GitGatekeeperService:
         service = real(config, st)
         holder.append(service)
         return service
@@ -376,7 +376,7 @@ def test_start_runs_until_stopped_and_restores_signal_handlers(
                     signal.getsignal(signal.SIGTERM) != before
                     and holder
                     and log_file_path(state).exists()
-                    and "GitPilot started" in log_file_path(state).read_text()
+                    and "GitGatekeeper started" in log_file_path(state).read_text()
                 ):
                     os.kill(os.getpid(), signal.SIGTERM)
                     return
@@ -393,7 +393,7 @@ def test_start_runs_until_stopped_and_restores_signal_handlers(
     assert signal.getsignal(signal.SIGTERM) == before
     assert signal.getsignal(signal.SIGUSR1) == before_reload
     assert log_file_path(state).exists()
-    assert "GitPilot started" in log_file_path(state).read_text()
+    assert "GitGatekeeper started" in log_file_path(state).read_text()
 
 
 # -- restart notes -------------------------------------------------------------
@@ -407,7 +407,7 @@ def test_config_changes_mention_restart_only_when_running(
     assert "restart" not in quiet
     with InstanceLock(state):
         loud = runner.invoke(app, ["enable", "proj", *opts]).output
-    assert "gitpilot reload" in loud
+    assert "gitgatekeeper reload" in loud
 
 
 # -- real process --------------------------------------------------------------
@@ -416,7 +416,7 @@ def test_config_changes_mention_restart_only_when_running(
 def test_real_process_start_commit_and_stop(
     config_path: Path, repo: Path, state: Path, tmp_path: Path
 ) -> None:
-    """`gitpilot start` as a real process, then `gitpilot stop` shuts it down."""
+    """`start` as a real process, then `stop` shuts it down."""
     save_config(
         AppConfig(
             inactivity_minutes=1,
@@ -424,8 +424,8 @@ def test_real_process_start_commit_and_stop(
         ),
         config_path,
     )
-    env = {**os.environ, "GITPILOT_STATE_DIR": str(state)}
-    base = [sys.executable, "-m", "gitpilot.cli.main"]
+    env = {**os.environ, "GITGATEKEEPER_STATE_DIR": str(state)}
+    base = [sys.executable, "-m", "gitgatekeeper.cli.main"]
     proc = subprocess.Popen(
         [*base, "start", "--config", str(config_path)],
         env=env,
@@ -445,7 +445,7 @@ def test_real_process_start_commit_and_stop(
             text=True,
             timeout=40,
         )
-        # `python -m gitpilot.cli.main` has "gitpilot" in its arguments.
+        # `python -m gitgatekeeper.cli.main` has "gitgatekeeper" in its arguments.
         assert stopped.returncode == 0, stopped.stdout + stopped.stderr
         assert proc.wait(timeout=20) == 0
     finally:
@@ -455,13 +455,13 @@ def test_real_process_start_commit_and_stop(
         assert proc.stdout is not None
         proc.stdout.close()
     assert not status_path(state).exists()
-    assert "GitPilot stopped" in log_file_path(state).read_text()
+    assert "GitGatekeeper stopped" in log_file_path(state).read_text()
 
 
 # -- profile -------------------------------------------------------------------------
 
 
-def test_profile_shows_what_gitpilot_learned(
+def test_profile_shows_what_gitgatekeeper_learned(
     opts: list[str], config_path: Path, repo: Path
 ) -> None:
     register(config_path, repo, modules={"ui": ["style.css"]})
@@ -500,7 +500,7 @@ def test_start_error_names_the_config_and_the_one_being_shadowed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: Path, repo: Path
 ) -> None:
     home = tmp_path / "home"
-    user_config = home / ".config" / "gitpilot" / "projects.yaml"
+    user_config = home / ".config" / "gitgatekeeper" / "projects.yaml"
     user_config.parent.mkdir(parents=True)
     save_config(
         AppConfig(projects=[ProjectConfig(name="proj", path=repo)]), user_config
@@ -509,7 +509,7 @@ def test_start_error_names_the_config_and_the_one_being_shadowed(
     empty.parent.mkdir()
     empty.write_text("projects: []\n")
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.delenv("GITPILOT_CONFIG", raising=False)
+    monkeypatch.delenv("GITGATEKEEPER_CONFIG", raising=False)
     result = runner.invoke(
         app, ["start", "--state-dir", str(state), "--config", str(empty)]
     )
@@ -518,4 +518,4 @@ def test_start_error_names_the_config_and_the_one_being_shadowed(
     assert "noenabledprojects" in output
     assert str(empty) in output
     assert str(user_config) in output
-    assert "GITPILOT_CONFIG" in output
+    assert "GITGATEKEEPER_CONFIG" in output

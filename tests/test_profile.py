@@ -8,8 +8,8 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from gitpilot.config import AppConfig, ProjectConfig, load_config, save_config
-from gitpilot.intelligence.profile import (
+from gitgatekeeper.config import AppConfig, ProjectConfig, load_config, save_config
+from gitgatekeeper.intelligence.profile import (
     ModuleRule,
     ProjectProfile,
     detect_profile,
@@ -20,7 +20,7 @@ from gitpilot.intelligence.profile import (
 from .conftest import RepoFactory
 from .diff_helpers import commit_all, write
 
-PY = ProjectProfile(python_packages=frozenset({"gitpilot"}))
+PY = ProjectProfile(python_packages=frozenset({"gitgatekeeper"}))
 
 
 @pytest.mark.parametrize(
@@ -59,9 +59,9 @@ def test_module_from_filename(path: str, expected: str | None) -> None:
 @pytest.mark.parametrize(
     ("path", "expected"),
     [
-        ("src/gitpilot/core/service.py", "core"),
-        ("src/gitpilot/logging_setup.py", "logging-setup"),
-        ("src/gitpilot/git/diff.py", "git"),
+        ("src/gitgatekeeper/core/service.py", "core"),
+        ("src/gitgatekeeper/logging_setup.py", "logging-setup"),
+        ("src/gitgatekeeper/git/diff.py", "git"),
         ("src/ActivityService.php", "activity"),
         ("src/views/heatmap.php", "heatmap"),
         ("style.css", "styles"),
@@ -78,8 +78,11 @@ def test_module_for(path: str, expected: str | None) -> None:
 
 
 def test_python_package_folder_is_not_a_module_only_when_known() -> None:
-    assert ProjectProfile().module_for("src/gitpilot/core/service.py") == "gitpilot"
-    assert PY.module_for("src/gitpilot/core/service.py") == "core"
+    assert (
+        ProjectProfile().module_for("src/gitgatekeeper/core/service.py")
+        == "gitgatekeeper"
+    )
+    assert PY.module_for("src/gitgatekeeper/core/service.py") == "core"
 
 
 def test_user_rules_win_over_inference() -> None:

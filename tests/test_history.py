@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from gitpilot.storage import HistoryStore, StorageError
+from gitgatekeeper.storage import HistoryStore, StorageError
 
 OID = "a" * 40
 

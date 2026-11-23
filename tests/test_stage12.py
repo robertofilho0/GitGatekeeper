@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from gitpilot.config import AppConfig, ProjectConfig
-from gitpilot.core.commit_engine import CommitEngine, Outcome, Reason
-from gitpilot.core.grouping import group_paths
-from gitpilot.core.push_engine import PushEngine, PushOutcome, PushReason
+from gitgatekeeper.config import AppConfig, ProjectConfig
+from gitgatekeeper.core.commit_engine import CommitEngine, Outcome, Reason
+from gitgatekeeper.core.grouping import group_paths
+from gitgatekeeper.core.push_engine import PushEngine, PushOutcome, PushReason
 
 from .conftest import RepoFactory
 from .diff_helpers import commit_all, git, write
@@ -260,10 +260,10 @@ def test_inconsistent_grouping_is_ignored(repo: Path, tmp_path: Path) -> None:
 
 # -- through the service ------------------------------------------------------------
 def make(repo: Path, tmp_path: Path, **config: object):  # type: ignore[no-untyped-def]
-    from gitpilot.core.service import GitPilotService
+    from gitgatekeeper.core.service import GitGatekeeperService
 
     cfg = AppConfig(projects=[ProjectConfig(name="p", path=repo)], **config)  # type: ignore[arg-type]
-    return GitPilotService(cfg, state_dir=tmp_path / "state")
+    return GitGatekeeperService(cfg, state_dir=tmp_path / "state")
 
 
 def test_service_default_config_protects_main(repo: Path, tmp_path: Path) -> None:
@@ -327,9 +327,9 @@ def test_service_uses_the_project_limit_and_splits_within_it(
         projects=[ProjectConfig(name="p", path=repo, max_files_per_commit=10)],
         protected_branches=[],
     )
-    from gitpilot.core.service import GitPilotService
+    from gitgatekeeper.core.service import GitGatekeeperService
 
-    report = GitPilotService(config, state_dir=tmp_path / "s2").process("p")
+    report = GitGatekeeperService(config, state_dir=tmp_path / "s2").process("p")
     assert report.commit.outcome is Outcome.COMMITTED
 
 
@@ -410,11 +410,11 @@ def test_allow_setting_is_validated_and_reaches_the_service(
             ProjectConfig(name="x", path=Path("/tmp"), secret_scan_allow=[bad])
     git(repo, "checkout", "-q", "-b", "feat/x")
     write(repo, "README.md", "password = 'Correct-Horse-Battery-9'\n")
-    from gitpilot.core.service import GitPilotService
+    from gitgatekeeper.core.service import GitGatekeeperService
 
     config = AppConfig(
         projects=[ProjectConfig(name="p", path=repo, secret_scan_allow=["README.md"])],
         protected_branches=[],
     )
-    report = GitPilotService(config, state_dir=tmp_path / "s").process("p")
+    report = GitGatekeeperService(config, state_dir=tmp_path / "s").process("p")
     assert report.commit.outcome is Outcome.COMMITTED

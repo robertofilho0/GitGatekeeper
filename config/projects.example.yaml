@@ -1,6 +1,6 @@
-# GitPilot configuration example.
-# Copy to config/projects.yaml (or ~/.config/gitpilot/projects.yaml), or point
-# GITPILOT_CONFIG / --config at your own file. `gitpilot add <path>` edits this
+# GitGatekeeper configuration example.
+# Copy to config/projects.yaml (or ~/.config/gitgatekeeper/projects.yaml), or point
+# GITGATEKEEPER_CONFIG / --config at your own file. `gitgatekeeper add <path>` edits this
 # file for you.
 
 # Minutes without file changes before a project is committed (default: 10).
@@ -9,7 +9,7 @@ inactivity_minutes: 10
 # Push after committing. Default: false. Can be overridden per project.
 auto_push: false
 
-# Branches GitPilot never commits to or pushes (names or globs). Default below;
+# Branches GitGatekeeper never commits to or pushes (names or globs). Default below;
 # use [] to disable. Can be overridden per project.
 protected_branches: [main, master]
 
@@ -26,8 +26,8 @@ max_files_per_commit: 50
 daily_commit: true
 daily_commit_time: "23:55"
 
-# Approval: when true, GitPilot prepares each commit but waits for you
-# (`gitpilot pending`, then `gitpilot approve <id>` or `gitpilot reject <id>`).
+# Approval: when true, GitGatekeeper prepares each commit but waits for you
+# (`gitgatekeeper pending`, then `gitgatekeeper approve <id>` or `gitgatekeeper reject <id>`).
 # Set it per project to ask only where you want a say.
 require_approval: false
 
@@ -35,8 +35,8 @@ projects:
   - name: my-project
     path: /home/you/projects/my-project
     enabled: true
-    # Optional: name the parts of your architecture. Without it GitPilot infers
-    # modules from folder and file names (see `gitpilot profile my-project`).
+    # Optional: name the parts of your architecture. Without it GitGatekeeper infers
+    # modules from folder and file names (see `gitgatekeeper profile my-project`).
     modules:
       payments: [src/billing]
       ui: [assets/css, resources/views]

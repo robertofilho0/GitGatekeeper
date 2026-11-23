@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from gitpilot.core import (
+from gitgatekeeper.core import (
     CommitEngine,
     Outcome,
     PushEngine,
@@ -17,8 +17,8 @@ from gitpilot.core import (
     PushReason,
     Reason,
 )
-from gitpilot.storage import HistoryRecorder, HistoryStore, StorageError
-from gitpilot.storage import recorder as recorder_module
+from gitgatekeeper.storage import HistoryRecorder, HistoryStore, StorageError
+from gitgatekeeper.storage import recorder as recorder_module
 
 from .conftest import RepoFactory
 from .diff_helpers import commit_all, git, write
@@ -125,7 +125,7 @@ def test_secret_values_never_reach_the_database(
 def test_an_undone_commit_is_not_silently_recreated(
     pair: Pair, tmp_path: Path, store: HistoryStore, recorder: HistoryRecorder
 ) -> None:
-    """The user undoes a GitPilot commit; the same change must not loop back in."""
+    """The user undoes a GitGatekeeper commit; the same change must not loop back in."""
     repo, _ = pair
     write(repo, "feature.py", "def feature():\n    return 1\n")
     engine = commit_engine(tmp_path, recorder)
@@ -194,7 +194,7 @@ def test_the_users_own_commits_block_the_push(
 ) -> None:
     repo, remote = pair
     write(repo, "mine.py", "mine = 1\n")
-    commit_all(repo, "my own work in progress")  # not made by GitPilot
+    commit_all(repo, "my own work in progress")  # not made by GitGatekeeper
     write(repo, "a.py", "a = 1\n")
     made = commit_engine(tmp_path, recorder).run(repo)
     recorder.record_commit("app", made)

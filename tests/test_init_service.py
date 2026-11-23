@@ -1,4 +1,4 @@
-"""Repository discovery, ``gitpilot init`` and the systemd user service."""
+"""Repository discovery, ``gitgatekeeper init`` and the systemd user service."""
 
 from __future__ import annotations
 
@@ -10,11 +10,11 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from gitpilot.cli import main as cli
-from gitpilot.cli.main import app
-from gitpilot.config import AppConfig, ProjectConfig, load_config, save_config
-from gitpilot.core import systemd
-from gitpilot.core.discovery import (
+from gitgatekeeper.cli import main as cli
+from gitgatekeeper.cli.main import app
+from gitgatekeeper.config import AppConfig, ProjectConfig, load_config, save_config
+from gitgatekeeper.core import systemd
+from gitgatekeeper.core.discovery import (
     default_roots,
     discover,
     parse_selection,
@@ -115,7 +115,7 @@ def test_parse_selection_rejects_bad_input(text: str) -> None:
         parse_selection(text, 4)
 
 
-# -- gitpilot init ------------------------------------------------------
+# -- gitgatekeeper init ------------------------------------------------------
 def test_init_yes_registers_everything_and_never_overwrites(
     tmp_path: Path, config_path: Path
 ) -> None:
@@ -236,12 +236,12 @@ def test_init_refuses_invalid_config(tmp_path: Path, config_path: Path) -> None:
 # -- systemd unit -------------------------------------------------------
 def test_render_unit_quotes_and_escapes() -> None:
     text = systemd.render_unit(
-        Path("/opt/my tools/bin/gitpilot"),
+        Path("/opt/my tools/bin/gitgatekeeper"),
         Path("/home/me/50%/cfg $x.yaml"),
         state_dir=Path("/var/state"),
     )
     assert (
-        'ExecStart="/opt/my tools/bin/gitpilot" "start" "--config" '
+        'ExecStart="/opt/my tools/bin/gitgatekeeper" "start" "--config" '
         '"/home/me/50%%/cfg $$x.yaml" "--state-dir" "/var/state"'
     ) in text
     assert "SSH_AUTH_SOCK" not in text
@@ -251,15 +251,15 @@ def test_render_unit_quotes_and_escapes() -> None:
 
 def test_render_unit_ssh_socket_and_relative_paths() -> None:
     text = systemd.render_unit(
-        Path("/bin/gitpilot"),
+        Path("/bin/gitgatekeeper"),
         Path("/c.yaml"),
         ssh_auth_sock=Path("/run/user/1000/gcr/ssh"),
     )
     assert 'Environment="SSH_AUTH_SOCK=/run/user/1000/gcr/ssh"' in text
     with pytest.raises(systemd.SystemdError, match="absolute"):
-        systemd.render_unit(Path("gitpilot"), Path("/c.yaml"))
+        systemd.render_unit(Path("gitgatekeeper"), Path("/c.yaml"))
     with pytest.raises(systemd.SystemdError, match="absolute"):
-        systemd.render_unit(Path("/bin/gitpilot"), Path("c.yaml"))
+        systemd.render_unit(Path("/bin/gitgatekeeper"), Path("c.yaml"))
 
 
 def test_ssh_socket_detection(tmp_path: Path) -> None:
@@ -275,13 +275,13 @@ def test_ssh_socket_detection(tmp_path: Path) -> None:
 
 def test_unit_path_follows_xdg_config_home(tmp_path: Path) -> None:
     assert systemd.unit_path({"XDG_CONFIG_HOME": str(tmp_path)}) == (
-        tmp_path / "systemd" / "user" / "gitpilot.service"
+        tmp_path / "systemd" / "user" / "gitgatekeeper.service"
     )
     assert systemd.unit_path({}).parts[-4:] == (
         ".config",
         "systemd",
         "user",
-        "gitpilot.service",
+        "gitgatekeeper.service",
     )
 
 
@@ -311,13 +311,13 @@ class FakeSystemctl:
 
 def test_install_writes_unit_and_enables(tmp_path: Path) -> None:
     fake = FakeSystemctl()
-    path = tmp_path / "u" / "gitpilot.service"
+    path = tmp_path / "u" / "gitgatekeeper.service"
     out = systemd.install("UNIT\n", path=path, run=fake)
     assert out == path
     assert path.read_text() == "UNIT\n"
     assert fake.verbs == [
         ["daemon-reload"],
-        ["enable", "--now", "gitpilot.service"],
+        ["enable", "--now", "gitgatekeeper.service"],
     ]
     assert all(c[:2] == ["systemctl", "--user"] for c in fake.calls)
 
@@ -325,7 +325,7 @@ def test_install_writes_unit_and_enables(tmp_path: Path) -> None:
 def test_install_no_start_only_enables(tmp_path: Path) -> None:
     fake = FakeSystemctl()
     systemd.install("U\n", path=tmp_path / "g.service", start=False, run=fake)
-    assert fake.verbs[-1] == ["enable", "gitpilot.service"]
+    assert fake.verbs[-1] == ["enable", "gitgatekeeper.service"]
 
 
 def test_install_refuses_different_unit_without_force(tmp_path: Path) -> None:
@@ -363,7 +363,7 @@ def test_uninstall_removes_unit(tmp_path: Path) -> None:
     assert systemd.uninstall(path=path, run=fake) is True
     assert not path.exists()
     assert fake.verbs == [
-        ["disable", "--now", "gitpilot.service"],
+        ["disable", "--now", "gitgatekeeper.service"],
         ["daemon-reload"],
     ]
 
@@ -377,13 +377,15 @@ def test_unit_status(tmp_path: Path) -> None:
     assert (info.installed, info.enabled, info.active) == (True, "enabled", "active")
 
 
-# -- gitpilot service ---------------------------------------------------
+# -- gitgatekeeper service ---------------------------------------------------
 @pytest.fixture
 def fake_systemctl(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeSystemctl:
     fake = FakeSystemctl()
     monkeypatch.setattr(systemd, "_run", fake)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
-    monkeypatch.setattr(systemd, "find_executable", lambda: Path("/venv/bin/gitpilot"))
+    monkeypatch.setattr(
+        systemd, "find_executable", lambda: Path("/venv/bin/gitgatekeeper")
+    )
     monkeypatch.setattr(systemd, "ssh_socket", lambda: None)
     fake.answers["is-active"] = "inactive"
     return fake
@@ -400,19 +402,19 @@ def test_service_install_uninstall_status(
     fake_systemctl: FakeSystemctl,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv("GITPILOT_STATE_DIR")
+    monkeypatch.delenv("GITGATEKEEPER_STATE_DIR")
     # The default state dir is the developer's real one: never look at it.
     monkeypatch.setattr(cli, "_running_pid", lambda state: None)
     _config_with_project(tmp_path, config_path)
     cfg = ["--config", str(config_path)]
-    unit = tmp_path / "xdg" / "systemd" / "user" / "gitpilot.service"
+    unit = tmp_path / "xdg" / "systemd" / "user" / "gitgatekeeper.service"
 
     assert "Not installed" in runner.invoke(app, ["service", "status"]).output
 
     result = runner.invoke(app, ["service", "install", *cfg])
     assert result.exit_code == 0, result.output
     text = unit.read_text()
-    assert '"/venv/bin/gitpilot" "start" "--config" ' in text
+    assert '"/venv/bin/gitgatekeeper" "start" "--config" ' in text
     assert str(config_path.resolve()) in text
     assert "--state-dir" not in text
     assert "enable-linger" in result.output  # told, never done
@@ -439,7 +441,7 @@ def test_service_install_passes_explicit_state_dir(
         ["service", "install", "--config", str(config_path), "--state-dir", str(state)],
     )
     assert result.exit_code == 0, result.output
-    unit = tmp_path / "xdg" / "systemd" / "user" / "gitpilot.service"
+    unit = tmp_path / "xdg" / "systemd" / "user" / "gitgatekeeper.service"
     assert f'"--state-dir" "{state.resolve()}"' in unit.read_text()
 
 
@@ -448,7 +450,7 @@ def test_service_install_needs_a_project(
 ) -> None:
     result = runner.invoke(app, ["service", "install", "--config", str(config_path)])
     assert result.exit_code == 1
-    assert "gitpilot init" in result.output
+    assert "gitgatekeeper init" in result.output
     assert fake_systemctl.calls == []
 
 
@@ -464,12 +466,12 @@ def test_service_install_refuses_while_foreground_instance_runs(
     refused = runner.invoke(app, ["service", "install", *cfg])
     assert refused.exit_code == 1
     assert "4242" in refused.output
-    assert "gitpilot stop" in refused.output
+    assert "gitgatekeeper stop" in refused.output
     assert not (tmp_path / "xdg").exists()
 
     allowed = runner.invoke(app, ["service", "install", "--no-start", *cfg])
     assert allowed.exit_code == 0, allowed.output
-    assert fake_systemctl.verbs[-1] == ["enable", "gitpilot.service"]
+    assert fake_systemctl.verbs[-1] == ["enable", "gitgatekeeper.service"]
 
 
 def test_service_reports_missing_systemd(

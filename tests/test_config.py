@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from gitpilot.config import (
+from gitgatekeeper.config import (
     AppConfig,
     ConfigError,
     ProjectConfig,
@@ -12,7 +12,7 @@ from gitpilot.config import (
     load_config,
     save_config,
 )
-from gitpilot.config.loader import CONFIG_ENV_VAR
+from gitgatekeeper.config.loader import CONFIG_ENV_VAR
 
 
 def test_missing_file_yields_defaults(tmp_path: Path) -> None:
@@ -122,7 +122,7 @@ def _local_and_user(tmp_path: Path, local_text: str) -> tuple[Path, Path]:
     (tmp_path / "config").mkdir()
     local = tmp_path / "config" / "projects.yaml"
     local.write_text(local_text, encoding="utf-8")
-    user = tmp_path / "home" / ".config" / "gitpilot" / "projects.yaml"
+    user = tmp_path / "home" / ".config" / "gitgatekeeper" / "projects.yaml"
     user.parent.mkdir(parents=True)
     user.write_text("projects: []\n", encoding="utf-8")
     return local, user

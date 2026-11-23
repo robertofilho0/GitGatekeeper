@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from gitpilot.intelligence.analysis import (
+from gitgatekeeper.intelligence.analysis import (
     FIX_PATTERN,
     PERF_PATTERN,
     FileCategory,

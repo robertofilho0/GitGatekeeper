@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from gitpilot.git import ChangeType, GitError, read_staged_diff
-from gitpilot.git.diff import parse_name_status, parse_numstat, parse_patch_lines
+from gitgatekeeper.git import ChangeType, GitError, read_staged_diff
+from gitgatekeeper.git.diff import parse_name_status, parse_numstat, parse_patch_lines
 
 from .conftest import RepoFactory
 from .diff_helpers import commit_all, git, write

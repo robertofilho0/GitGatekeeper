@@ -11,16 +11,16 @@ from typing import Any
 
 import pytest
 
-from gitpilot.core.commit_engine import (
+from gitgatekeeper.core.commit_engine import (
     CommitEngine,
     CommitResult,
     Outcome,
     Reason,
     select_files,
 )
-from gitpilot.core.locking import RepositoryLock
-from gitpilot.git import BranchInfo, ChangeType, FileStatus, RepositorySnapshot
-from gitpilot.intelligence import CommitMessage, CommitType
+from gitgatekeeper.core.locking import RepositoryLock
+from gitgatekeeper.git import BranchInfo, ChangeType, FileStatus, RepositorySnapshot
+from gitgatekeeper.intelligence import CommitMessage, CommitType
 
 from .conftest import RepoFactory
 from .diff_helpers import commit_all, git, write
@@ -905,8 +905,8 @@ def test_index_locked_right_before_our_add_skips_without_touching_the_lock(
 def test_git_errors_become_a_failed_result(
     repo: Path, engine: EngineFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from gitpilot.core import commit_engine
-    from gitpilot.git import GitError
+    from gitgatekeeper.core import commit_engine
+    from gitgatekeeper.git import GitError
 
     def broken(_root: Path) -> None:
         raise GitError("git status failed")

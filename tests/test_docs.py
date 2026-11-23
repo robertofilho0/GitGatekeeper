@@ -9,11 +9,11 @@ from pathlib import Path
 import pytest
 import typer.main
 
-from gitpilot.cli.main import app
-from gitpilot.config import load_config
+from gitgatekeeper.cli.main import app
+from gitgatekeeper.config import load_config
 
 ROOT = Path(__file__).resolve().parents[1]
-UNIT = ROOT / "deploy" / "systemd" / "gitpilot.service"
+UNIT = ROOT / "deploy" / "systemd" / "gitgatekeeper.service"
 README = ROOT / "README.md"
 
 
@@ -55,7 +55,7 @@ def test_unit_is_a_user_unit_without_privilege_escalation() -> None:
     assert not any(word in text for word in forbidden)
 
 
-def test_unit_lets_gitpilot_finish_its_cycle_before_systemd_kills_it() -> None:
+def test_unit_lets_gitgatekeeper_finish_its_cycle_before_systemd_kills_it() -> None:
     service = unit()["Service"]
     assert int(service["TimeoutStopSec"]) >= 30
     assert "KillSignal" not in service  # default SIGTERM
@@ -75,14 +75,14 @@ def _command_names() -> list[str]:
 
 def test_readme_documents_every_cli_command() -> None:
     text = README.read_text(encoding="utf-8")
-    missing = [c for c in _command_names() if f"gitpilot {c}" not in text]
+    missing = [c for c in _command_names() if f"gitgatekeeper {c}" not in text]
     assert missing == []
 
 
 def test_readme_does_not_document_commands_that_do_not_exist() -> None:
     text = README.read_text(encoding="utf-8")
     known = set(_command_names())
-    for name in re.findall(r"`gitpilot ([a-z]+)", text):
+    for name in re.findall(r"`gitgatekeeper ([a-z]+)", text):
         assert name in known, name
 
 

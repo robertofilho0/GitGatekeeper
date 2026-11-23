@@ -25,8 +25,8 @@ def _hermetic_git(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def _isolated_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Never touch the developer's real GitPilot state (db, logs, pid file)."""
-    monkeypatch.setenv("GITPILOT_STATE_DIR", str(tmp_path / "default-state"))
+    """Never touch the developer's real GitGatekeeper state (db, logs, pid file)."""
+    monkeypatch.setenv("GITGATEKEEPER_STATE_DIR", str(tmp_path / "default-state"))
 
 
 @pytest.fixture

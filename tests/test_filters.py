@@ -4,13 +4,13 @@ from pathlib import PurePath
 
 import pytest
 
-from gitpilot.core.events import (
+from gitgatekeeper.core.events import (
     ChangeKind,
     FileChange,
     drop_ignored,
     translate_file_event,
 )
-from gitpilot.core.filters import is_ignored_dir_name, is_ignored_file
+from gitgatekeeper.core.filters import is_ignored_dir_name, is_ignored_file
 
 
 @pytest.mark.parametrize(
@@ -23,7 +23,7 @@ from gitpilot.core.filters import is_ignored_dir_name, is_ignored_file
         "dist/pkg.whl",
         "build/out.o",
         ".pytest_cache/v/x",
-        "src/gitpilot.egg-info/PKG-INFO",
+        "src/gitgatekeeper.egg-info/PKG-INFO",
         "pkg/node_modules/x.js",
         ".a.py.swp",
         "a.py~",

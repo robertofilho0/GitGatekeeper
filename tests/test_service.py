@@ -10,19 +10,19 @@ from pathlib import Path
 
 import pytest
 
-from gitpilot.config import AppConfig, ProjectConfig
-from gitpilot.core import (
+from gitgatekeeper.config import AppConfig, ProjectConfig
+from gitgatekeeper.core import (
     AlreadyRunningError,
     CommitEngine,
 )
-from gitpilot.core.service import (
-    GitPilotService,
+from gitgatekeeper.core.service import (
+    GitGatekeeperService,
     ServiceError,
     history_path,
     read_status,
     status_path,
 )
-from gitpilot.storage import HistoryStore
+from gitgatekeeper.storage import HistoryStore
 
 from .conftest import RepoFactory
 from .diff_helpers import commit_all, git, write
@@ -69,7 +69,7 @@ def commit_count(repo: Path) -> int:
 class Running:
     """A service running in a thread, stopped cleanly on exit."""
 
-    def __init__(self, service: GitPilotService) -> None:
+    def __init__(self, service: GitGatekeeperService) -> None:
         self.service = service
         self.error: BaseException | None = None
         self.thread = threading.Thread(target=self._run, daemon=True)
@@ -97,7 +97,7 @@ def make_service(
     auto_push: bool = False,
     protected: list[str] | None = None,
     **kwargs: object,
-) -> GitPilotService:
+) -> GitGatekeeperService:
     config = AppConfig(
         projects=projects, auto_push=auto_push, protected_branches=protected or []
     )
@@ -108,7 +108,7 @@ def make_service(
         "status_interval": 0.2,
     }
     options.update(kwargs)
-    return GitPilotService(config, state_dir=state, **options)  # type: ignore[arg-type]
+    return GitGatekeeperService(config, state_dir=state, **options)  # type: ignore[arg-type]
 
 
 @pytest.fixture
@@ -348,7 +348,7 @@ def test_auto_push_never_publishes_the_users_own_commits(
     remote = with_remote(repo, tmp_path)
     before = git(remote, "rev-parse", "refs/heads/main").stdout.strip()
     write(repo, "theirs.txt", "t\n")
-    commit_all(repo, "user commit")  # made by the user, unknown to GitPilot
+    commit_all(repo, "user commit")  # made by the user, unknown to GitGatekeeper
     with Running(make_service([project(repo, auto_push=True)], state)):
         time.sleep(QUIET * 4)
     assert git(remote, "rev-parse", "refs/heads/main").stdout.strip() == before

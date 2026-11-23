@@ -1,4 +1,4 @@
-"""GitPilot is local-only: no network code, no telemetry, no external APIs.
+"""GitGatekeeper is local-only: no network code, no telemetry, no external APIs.
 
 These tests turn the promise in the README into something that fails loudly if
 someone breaks it by accident.
@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / "src" / "gitpilot"
+SRC = ROOT / "src" / "gitgatekeeper"
 
 # Anything able to open a connection or call a web API.
 NETWORK_MODULES = {
@@ -23,7 +23,7 @@ NETWORK_MODULES = {
     "posthog", "mixpanel",
 }  # fmt: skip
 
-# The only third-party packages GitPilot may depend on at runtime.
+# The only third-party packages GitGatekeeper may depend on at runtime.
 ALLOWED_DEPENDENCIES = {"watchdog", "pydantic", "pyyaml", "typer", "rich"}
 
 
@@ -89,7 +89,7 @@ def git_verbs(path: Path) -> set[str]:
     return verbs
 
 
-# The push engine pushes; `gitpilot check` may ask a remote one read-only question.
+# The push engine pushes; `gitgatekeeper check` may ask a remote one read-only question.
 REMOTE_MODULES = {"push_engine.py", "doctor.py"}
 
 

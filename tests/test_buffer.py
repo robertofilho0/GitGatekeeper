@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from gitpilot.core.buffer import ChangeBuffer, merge_changes
-from gitpilot.core.events import ChangeKind, FileChange
+from gitgatekeeper.core.buffer import ChangeBuffer, merge_changes
+from gitgatekeeper.core.events import ChangeKind, FileChange
 
 
 class Clock:

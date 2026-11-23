@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from gitpilot.git import ChangeType, FileStatus, GitError, parse_status
+from gitgatekeeper.git import ChangeType, FileStatus, GitError, parse_status
 
 OID = "a" * 40
 SUB = "N..."

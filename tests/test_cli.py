@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from gitpilot import __version__
-from gitpilot.cli.main import app
+from gitgatekeeper import __version__
+from gitgatekeeper.cli.main import app
 
 from .conftest import RepoFactory
 

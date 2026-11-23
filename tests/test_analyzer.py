@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from gitpilot.git import (
+from gitgatekeeper.git import (
     BranchInfo,
     ChangeType,
     FileStatus,
@@ -18,7 +18,7 @@ from gitpilot.git import (
     analyze_repository,
     detect_operations,
 )
-from gitpilot.git.repository import _git_env, run_git
+from gitgatekeeper.git.repository import _git_env, run_git
 
 from .conftest import RepoFactory
 
@@ -384,7 +384,7 @@ def test_missing_directory(tmp_path: Path) -> None:
 def test_status_failure_is_reported(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from gitpilot.git import analyzer
+    from gitgatekeeper.git import analyzer
 
     real = analyzer.run_git
 
@@ -401,7 +401,7 @@ def test_status_failure_is_reported(
 def test_git_dir_failure_is_reported(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from gitpilot.git import analyzer
+    from gitgatekeeper.git import analyzer
 
     real = analyzer.run_git
 

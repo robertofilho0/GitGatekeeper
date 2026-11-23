@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from gitpilot.intelligence import (
+from gitgatekeeper.intelligence import (
     CommitMessage,
     CommitType,
     Confidence,

@@ -1,11 +1,11 @@
 """Secret detection. Sample credentials are assembled at runtime so that this
-file itself never trips a scanner (GitPilot may commit its own repository)."""
+file itself never trips a scanner (GitGatekeeper may commit its own repository)."""
 
 from __future__ import annotations
 
 import pytest
 
-from gitpilot.git.secrets import SecretFinding, scan_lines
+from gitgatekeeper.git.secrets import SecretFinding, scan_lines
 
 AWS = "AK" + "IA" + "ABCDEFGHIJKLMNOP"
 GITHUB = "gh" + "p_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"

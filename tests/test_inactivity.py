@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from gitpilot.config import AppConfig, ProjectConfig
-from gitpilot.core.inactivity import (
+from gitgatekeeper.config import AppConfig, ProjectConfig
+from gitgatekeeper.core.inactivity import (
     InactivityTracker,
     ProjectState,
     thresholds_from_config,

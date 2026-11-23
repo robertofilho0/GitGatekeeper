@@ -1,4 +1,4 @@
-"""`gitpilot check` findings and push retries."""
+"""`gitgatekeeper check` findings and push retries."""
 
 from __future__ import annotations
 
@@ -9,11 +9,11 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from gitpilot.cli.main import app
-from gitpilot.config import AppConfig, ProjectConfig
-from gitpilot.core.doctor import Level, check_project
-from gitpilot.core.push_engine import PushOutcome, PushReason, PushResult
-from gitpilot.core.service import GitPilotService
+from gitgatekeeper.cli.main import app
+from gitgatekeeper.config import AppConfig, ProjectConfig
+from gitgatekeeper.core.doctor import Level, check_project
+from gitgatekeeper.core.push_engine import PushOutcome, PushReason, PushResult
+from gitgatekeeper.core.service import GitGatekeeperService
 
 from .conftest import RepoFactory
 from .diff_helpers import commit_all, git, write
@@ -150,12 +150,12 @@ def failure(repo: Path, reason: PushReason) -> PushResult:
 
 def make_service(
     repo: Path, state: Path, push: FakePush, delays: tuple[float, ...]
-) -> GitPilotService:
+) -> GitGatekeeperService:
     config = AppConfig(
         projects=[ProjectConfig(name="p", path=repo, auto_push=True)],
         protected_branches=[],
     )
-    return GitPilotService(
+    return GitGatekeeperService(
         config,
         state_dir=state,
         push_engine=push,  # type: ignore[arg-type]
@@ -241,7 +241,7 @@ def test_a_crashing_retry_does_not_loop(repo: Path, tmp_path: Path) -> None:
     ],
 )
 def test_remote_failures_are_explained(output: str, level: Level, needle: str) -> None:
-    from gitpilot.core.doctor import explain_remote_failure
+    from gitgatekeeper.core.doctor import explain_remote_failure
 
     check = explain_remote_failure(output, "origin")
     assert check.level is level and needle in check.text

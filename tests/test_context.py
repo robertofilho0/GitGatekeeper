@@ -4,19 +4,19 @@ from __future__ import annotations
 
 import pytest
 
-from gitpilot.git.diff import (
+from gitgatekeeper.git.diff import (
     parse_added_line_numbers,
     read_staged_diff,
     read_staged_text,
 )
-from gitpilot.intelligence.analysis import (
+from gitgatekeeper.intelligence.analysis import (
     enclosing_definitions,
     extract_css_names,
     extract_definitions,
     extract_headings,
     is_stylesheet,
 )
-from gitpilot.intelligence.context import add_touched_definitions
+from gitgatekeeper.intelligence.context import add_touched_definitions
 
 from .conftest import RepoFactory
 from .diff_helpers import commit_all, git, write
@@ -220,7 +220,7 @@ def test_context_never_breaks_when_the_blob_is_unreadable(
     def boom(*args: object) -> list[str]:
         raise OSError("nope")
 
-    monkeypatch.setattr("gitpilot.intelligence.context.read_staged_text", boom)
+    monkeypatch.setattr("gitgatekeeper.intelligence.context.read_staged_text", boom)
     assert add_touched_definitions(summary, repo).files[0].touched == ()
 
 
@@ -251,7 +251,7 @@ def test_huge_staged_files_are_not_read(
     repo = make_repo("r")
     write(repo, "big.py", "def f():\n    return 1\n" * 10)
     git(repo, "add", "-A")
-    monkeypatch.setattr("gitpilot.git.diff.MAX_BLOB_BYTES", 50)
+    monkeypatch.setattr("gitgatekeeper.git.diff.MAX_BLOB_BYTES", 50)
     assert read_staged_text(repo, "big.py") is None
     summary = add_touched_definitions(read_staged_diff(repo), repo)
     assert summary.files[0].touched == ()
