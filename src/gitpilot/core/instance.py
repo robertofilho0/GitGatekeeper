@@ -142,6 +142,34 @@ class StopOutcome(StrEnum):
     NO_PERMISSION = "no-permission"
 
 
+class SignalOutcome(StrEnum):
+    NOT_RUNNING = "not-running"
+    SENT = "sent"
+    REFUSED = "refused"  # the pid in the file is not a GitPilot process
+    NO_PERMISSION = "no-permission"
+
+
+def signal_running(
+    state_dir: Path,
+    signum: int,
+    *,
+    signaller: Callable[[int, int], None] = os.kill,
+) -> tuple[SignalOutcome, int | None]:
+    """Send ``signum`` to the running instance, after the same checks as a stop."""
+    pid = running_pid(state_dir)
+    if pid is None:
+        return SignalOutcome.NOT_RUNNING, None
+    if pid <= 1 or not looks_like_gitpilot(pid):
+        return SignalOutcome.REFUSED, pid
+    try:
+        signaller(pid, signum)
+    except ProcessLookupError:
+        return SignalOutcome.NOT_RUNNING, pid
+    except PermissionError:
+        return SignalOutcome.NO_PERMISSION, pid
+    return SignalOutcome.SENT, pid
+
+
 def stop_running(
     state_dir: Path,
     *,

@@ -364,6 +364,7 @@ def test_start_runs_until_stopped_and_restores_signal_handlers(
         return service
 
     before = signal.getsignal(signal.SIGTERM)
+    before_reload = signal.getsignal(signal.SIGUSR1)
     cli._build_service = build  # type: ignore[assignment]
     try:
         # Never signal on a timer: if `start` has not installed its handler yet,
@@ -390,6 +391,7 @@ def test_start_runs_until_stopped_and_restores_signal_handlers(
     assert result.exit_code == 0, result.output
     assert "stopped" in result.output
     assert signal.getsignal(signal.SIGTERM) == before
+    assert signal.getsignal(signal.SIGUSR1) == before_reload
     assert log_file_path(state).exists()
     assert "GitPilot started" in log_file_path(state).read_text()
 
@@ -405,7 +407,7 @@ def test_config_changes_mention_restart_only_when_running(
     assert "restart" not in quiet
     with InstanceLock(state):
         loud = runner.invoke(app, ["enable", "proj", *opts]).output
-    assert "restart" in loud
+    assert "gitpilot reload" in loud
 
 
 # -- real process --------------------------------------------------------------

@@ -103,12 +103,38 @@ def _modified_since(root: Path, files: tuple[FileStatus, ...], since: datetime) 
     return False
 
 
+def _describe_reload(
+    added: tuple[str, ...], removed: tuple[str, ...], changed: tuple[str, ...]
+) -> str:
+    parts = [
+        f"{label}: {', '.join(names)}"
+        for label, names in (
+            ("added", added),
+            ("removed", removed),
+            ("changed", changed),
+        )
+        if names
+    ]
+    return "; ".join(parts) or "settings updated"
+
+
 def history_path(state_dir: Path) -> Path:
     return state_dir / DB_FILE_NAME
 
 
 def status_path(state_dir: Path) -> Path:
     return state_dir / STATUS_FILE_NAME
+
+
+@dataclass(frozen=True, slots=True)
+class ReloadResult:
+    """What a configuration reload did. On failure the old configuration stays."""
+
+    ok: bool
+    detail: str
+    added: tuple[str, ...] = ()
+    removed: tuple[str, ...] = ()
+    changed: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,8 +160,14 @@ class GitPilotService:
         status_interval: float = DEFAULT_STATUS_INTERVAL_SECONDS,
         retry_delays: tuple[float, ...] = DEFAULT_RETRY_DELAYS,
         clock: Callable[[], datetime] = _local_now,
+        config_loader: Callable[[], AppConfig] | None = None,
     ) -> None:
         self._config = config
+        self._config_loader = config_loader
+        self._fixed_thresholds = thresholds is not None
+        self._reload_requested = threading.Event()
+        self._reload_count = 0
+        self._last_reload: dict[str, object] | None = None
         self._clock = clock
         self._state_dir = state_dir
         self._projects: dict[str, ProjectConfig] = {
@@ -194,6 +226,10 @@ class GitPilotService:
         """Ask :meth:`run` to return. Safe from a signal handler or any thread."""
         self._stop.set()
 
+    def request_reload(self) -> None:
+        """Ask :meth:`run` to re-read the configuration. Safe in a signal handler."""
+        self._reload_requested.set()
+
     def run(self) -> None:
         """Run until :meth:`request_stop`. Raises if another instance is running."""
         with InstanceLock(self._state_dir):
@@ -203,6 +239,9 @@ class GitPilotService:
                 self._start()
                 self._write_status()
                 while not self._stop.wait(self._status_interval):
+                    if self._reload_requested.is_set():
+                        self._reload_requested.clear()
+                        self.reload()
                     self._write_status()
                     self._start_due_retries()
                     self._start_daily_commit()
@@ -239,8 +278,7 @@ class GitPilotService:
         )
         self._scan_pending(monitor.watched_projects)
 
-    def _shutdown(self) -> None:
-        logger.info("GitPilot stopping")
+    def _stop_watchers(self) -> None:
         monitor, detector = self._monitor, self._detector
         # Monitor first, so its last pending batch still reaches the detector;
         # the detector then lets any running cycle finish.
@@ -249,6 +287,10 @@ class GitPilotService:
         if detector is not None:
             detector.stop()
         self._monitor = self._detector = None
+
+    def _shutdown(self) -> None:
+        logger.info("GitPilot stopping")
+        self._stop_watchers()
         for thread in list(self._retry_threads):
             thread.join(timeout=5.0)
         if self._daily_thread is not None:
@@ -256,6 +298,82 @@ class GitPilotService:
         with contextlib.suppress(OSError):
             status_path(self._state_dir).unlink()
         logger.info("GitPilot stopped")
+
+    # -- configuration reload ------------------------------------------------------
+    def reload(self) -> ReloadResult:
+        """Re-read the configuration file and apply it without a restart.
+
+        Never raises for a bad file: the current configuration stays in force
+        and the result says why. The outcome is also published in the status
+        file so ``gitpilot reload`` can report it.
+        """
+        try:
+            result = self._reload()
+        except Exception as exc:  # the service must survive any reload problem
+            logger.exception("configuration reload failed")
+            result = ReloadResult(False, f"reload failed: {exc}")
+        self._reload_count += 1
+        self._last_reload = {
+            "seq": self._reload_count,
+            "at": datetime.now(UTC).isoformat(timespec="seconds"),
+            "ok": result.ok,
+            "detail": result.detail,
+        }
+        if result.ok:
+            logger.info("configuration reloaded: %s", result.detail)
+        else:
+            logger.error("configuration not reloaded: %s", result.detail)
+        self._write_status()
+        return result
+
+    def _reload(self) -> ReloadResult:
+        if self._config_loader is None:
+            return ReloadResult(False, "this instance cannot reload its configuration")
+        try:
+            new = self._config_loader()
+        except Exception as exc:
+            return ReloadResult(False, f"cannot read the configuration: {exc}")
+        enabled = {p.name: p for p in new.projects if p.enabled}
+        if not enabled:
+            return ReloadResult(
+                False, "the configuration enables no project; keeping the current one"
+            )
+        if new == self._config:
+            return ReloadResult(True, "nothing changed")
+
+        old = self._projects
+        added = tuple(sorted(set(enabled) - set(old)))
+        removed = tuple(sorted(set(old) - set(enabled)))
+        changed = tuple(
+            sorted(n for n in set(enabled) & set(old) if enabled[n] != old[n])
+        )
+        thresholds = thresholds_from_config(new)
+        if self._fixed_thresholds:  # explicit windows win; new projects use the config
+            thresholds = {**thresholds, **self._thresholds}
+        same_watch = {n: p.path for n, p in enabled.items()} == {
+            n: p.path for n, p in old.items()
+        } and {n: thresholds.get(n) for n in enabled} == {
+            n: self._thresholds.get(n) for n in enabled
+        }
+        previous = (self._config, self._projects, self._thresholds)
+        if same_watch:  # only settings changed: nothing to re-watch
+            self._config, self._projects, self._thresholds = new, enabled, thresholds
+        else:
+            self._stop_watchers()
+            self._config, self._projects, self._thresholds = new, enabled, thresholds
+            try:
+                self._start()
+            except Exception as exc:
+                logger.exception("cannot watch the new configuration; rolling back")
+                self._config, self._projects, self._thresholds = previous
+                self._start()  # if even this fails the service stops: let it raise
+                return ReloadResult(False, f"cannot apply the configuration: {exc}")
+        with self._retry_lock:
+            for name in removed:
+                self._retry_due.pop(name, None)
+        return ReloadResult(
+            True, _describe_reload(added, removed, changed), added, removed, changed
+        )
 
     def _scan_pending(self, watched: list[str]) -> None:
         """Queue projects that already have work waiting (restart recovery)."""
@@ -557,6 +675,8 @@ class GitPilotService:
                 }
             )
         payload = {
+            "reload_supported": True,
+            "reload": self._last_reload,
             "pid": os.getpid(),
             "started_at": self._started_at.isoformat(timespec="seconds"),
             "updated_at": time.time(),

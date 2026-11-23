@@ -184,8 +184,8 @@ normal commit cycle for those that:
 
 Everything else applies as always: split commits, the file limit, the secret
 scan and `auto_push`. It is on by default; set `daily_commit: false` globally or
-per project to turn it off. The running service reads the config once at start,
-so restart it after changing these settings.
+per project to turn it off. Apply a change to a running service with
+`gitpilot reload` (see [Reloading the configuration](#reloading-the-configuration)).
 
 ### Approving commits
 
@@ -218,8 +218,7 @@ A rejection holds until the files change: the same change set is not proposed
 again. Committing by hand closes the matching proposal on its own. Nothing is
 ever committed without your decision on a project that requires approval,
 including the end-of-day commit. `gitpilot status` tells you when commits are
-waiting. The running service reads the config once at start, so restart it after
-changing `require_approval`.
+waiting. Apply a change to `require_approval` with `gitpilot reload`.
 
 ### Conflict markers
 
@@ -265,8 +264,27 @@ anywhere, templates included.
 You rarely need to edit it by hand: `gitpilot add <path>` registers a repository.
 Keep your real `config/projects.yaml` out of version control.
 
-The configuration is read once when the service starts. After changing it,
-restart GitPilot.
+### Reloading the configuration
+
+After editing the file (or after `gitpilot add`, `remove`, `enable`, `disable`),
+tell the running service to re-read it, without stopping:
+
+```bash
+gitpilot reload
+```
+
+- A file that cannot be read, or that enables no project, is **refused**: the
+  running configuration stays in force and the command exits 1 with the reason.
+- A change of settings only (`auto_push`, `require_approval`, protected
+  branches, limits...) applies at once and does not interrupt the watchers.
+- Adding, removing or moving a project, or changing an inactivity window,
+  restarts the watchers. A commit cycle that is running finishes first; the
+  history, the waiting approvals and the push retries are kept.
+- If the new watchers cannot start, the previous configuration is restored.
+- It works through `SIGUSR1`, sent only to a process that is verifiably
+  GitPilot. A service started before this feature existed does not know the
+  signal and would be killed by it, so `gitpilot reload` refuses and asks you to
+  restart it once.
 
 State (database, logs, locks, pid file) lives in `$GITPILOT_STATE_DIR`, else
 `$XDG_STATE_HOME/gitpilot`, else `~/.local/state/gitpilot`. Every command that
@@ -286,6 +304,7 @@ needs it also accepts `--state-dir`.
 | `gitpilot start` | Run in the foreground until Ctrl+C or `gitpilot stop`. |
 | `gitpilot stop` | Ask the running instance to stop (SIGTERM only, never SIGKILL). |
 | `gitpilot check [name] [--offline]` | Read-only readiness check per project: Git identity, protected branch, upstream, `auto_push`, commits behind/ahead, each problem with the command that fixes it. Also asks the remote once (`git ls-remote`, never prompting) whether it is reachable and accepts you; `--offline` skips that. Exits 1 on a blocking problem. |
+| `gitpilot reload [--timeout S]` | Make the running service re-read its configuration without a restart. An invalid file is refused and the old configuration stays. |
 | `gitpilot status` | Whether it is running, and per project: state, idle time, time to next cycle, pending files, last commit. |
 | `gitpilot history [-p NAME] [-n N] [--files]` | Commits GitPilot made, and whether each was pushed. |
 | `gitpilot pending [-p NAME] [--files]` | Commits prepared and held for your approval (see [Approving commits](#approving-commits)). |
@@ -493,7 +512,6 @@ read-only) may talk to a remote.
 - A push that failed because of the network or a timeout is retried after 1, 5,
   15 and then every 30 minutes (six retries); other failures (rejected, auth,
   behind upstream) are not retried until the next cycle or restart.
-- Configuration changes require a restart.
 - Approval is local: there is no e-mail or phone notification for waiting
   commits yet; look at `gitpilot pending` or `gitpilot status`.
 - If the process dies between creating a commit and recording it, that commit is
@@ -504,7 +522,6 @@ read-only) may talk to a remote.
 ## Roadmap
 
 - Split one cycle into several commits by module (tests, docs, each module).
-- Reload configuration without restarting.
 - A command to preview what the next commit of a project would contain.
 - More languages in the code-context analysis (Java, C#, Ruby, Kotlin...).
 - Retry policy for failed pushes.

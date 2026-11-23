@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import signal
+import time
 from datetime import UTC, datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -18,7 +19,12 @@ from gitpilot.config import ConfigError, default_config_path
 from gitpilot.config.loader import USER_CONFIG
 from gitpilot.core import ProjectManager, default_state_dir
 from gitpilot.core.doctor import Level, check_project
-from gitpilot.core.instance import AlreadyRunningError, StopOutcome
+from gitpilot.core.instance import (
+    AlreadyRunningError,
+    SignalOutcome,
+    StopOutcome,
+    signal_running,
+)
 from gitpilot.core.instance import running_pid as _running_pid
 from gitpilot.core.instance import stop_running as _stop_running
 from gitpilot.core.service import (
@@ -77,8 +83,8 @@ def _restart_note(state_dir: Path | None) -> None:
     """The service reads the config once, so tell the user when it is running."""
     if _running_pid(_state(state_dir)) is not None:
         console.print(
-            "[yellow]GitPilot is running; restart it "
-            "(gitpilot stop, then gitpilot start) to apply this change.[/yellow]"
+            "[yellow]GitPilot is running; apply this change with "
+            "`gitpilot reload`.[/yellow]"
         )
 
 
@@ -293,7 +299,7 @@ def _build_service(config: Path | None, state: Path) -> GitPilotService:
     manager = _manager(config)
     try:
         loaded = manager.load()
-        return GitPilotService(loaded, state_dir=state)
+        return GitPilotService(loaded, state_dir=state, config_loader=manager.load)
     except ServiceError as exc:
         message = f"{exc} (config file in use: {manager.config_path})"
         user_config = USER_CONFIG.expanduser()
@@ -336,7 +342,11 @@ def start(
     def _handler(signum: int, _frame: object) -> None:
         service.request_stop()
 
+    def _reload_handler(signum: int, _frame: object) -> None:
+        service.request_reload()
+
     previous = {s: signal.signal(s, _handler) for s in (signal.SIGINT, signal.SIGTERM)}
+    previous[signal.SIGUSR1] = signal.signal(signal.SIGUSR1, _reload_handler)
     console.print(
         f"[bold green]GitPilot[/bold green] v{__version__} running "
         f"(logs: {escape(str(log_file_path(state)))}). Ctrl+C to stop."
@@ -376,6 +386,60 @@ def stop(
         _fail(f"not allowed to signal pid {pid}.")
     else:
         _fail(f"pid {pid} does not look like GitPilot; refusing to signal it.")
+
+
+@app.command()
+def reload(
+    state_dir: StateDirOption = None,
+    timeout: Annotated[
+        float, typer.Option("--timeout", min=1, help="Seconds to wait for the answer.")
+    ] = 20.0,
+) -> None:
+    """Make the running GitPilot re-read its configuration, without a restart.
+
+    If the file is invalid, the running configuration stays in force.
+    """
+    state = _state(state_dir)
+    if _running_pid(state) is None:
+        _fail("GitPilot is not running; start it with `gitpilot start`.")
+    status = read_status(state)
+    if not status or not status.get("reload_supported"):
+        _fail(
+            "the running GitPilot was started before `reload` existed (or has not "
+            "written its status yet). Restart it once with `gitpilot stop` and "
+            "`gitpilot start`; after that `gitpilot reload` works."
+        )
+    before = _reload_seq(status)
+    outcome, pid = signal_running(state, signal.SIGUSR1)
+    if outcome is SignalOutcome.NOT_RUNNING:
+        _fail("GitPilot is not running; start it with `gitpilot start`.")
+    if outcome is SignalOutcome.NO_PERMISSION:
+        _fail(f"not allowed to signal pid {pid}.")
+    if outcome is SignalOutcome.REFUSED:
+        _fail(f"pid {pid} does not look like GitPilot; refusing to signal it.")
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        time.sleep(0.2)
+        latest = read_status(state)
+        info = latest.get("reload") if latest else None
+        if isinstance(info, dict) and _reload_seq(latest) > before:
+            detail = escape(str(info.get("detail", "")))
+            if info.get("ok"):
+                console.print(f"[green]Reloaded[/green]: {detail}")
+                return
+            err_console.print(f"[red]Not reloaded[/red]: {detail}")
+            err_console.print("The running configuration was kept.")
+            raise typer.Exit(code=1)
+    _fail(
+        f"no answer within {timeout:g}s; the service may be busy with a commit. "
+        "Check `gitpilot logs --raw`."
+    )
+
+
+def _reload_seq(status: dict[str, object] | None) -> int:
+    info = status.get("reload") if status else None
+    seq = info.get("seq") if isinstance(info, dict) else 0
+    return seq if isinstance(seq, int) else 0
 
 
 def _fmt_seconds(value: object) -> str:
