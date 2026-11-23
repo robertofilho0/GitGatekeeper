@@ -17,7 +17,13 @@ from rich.table import Table
 from gitpilot import __version__
 from gitpilot.config import ConfigError, default_config_path
 from gitpilot.config.loader import USER_CONFIG
-from gitpilot.core import ProjectManager, default_state_dir
+from gitpilot.core import ProjectManager, default_state_dir, systemd
+from gitpilot.core.discovery import (
+    DEFAULT_DEPTH,
+    default_roots,
+    discover,
+    parse_selection,
+)
 from gitpilot.core.doctor import Level, check_project
 from gitpilot.core.instance import (
     AlreadyRunningError,
@@ -43,6 +49,12 @@ app = typer.Typer(
     help="Intelligent Git automation agent.",
     no_args_is_help=True,
 )
+
+service_app = typer.Typer(
+    help="Run GitPilot in the background as a systemd user service.",
+    no_args_is_help=True,
+)
+app.add_typer(service_app, name="service")
 
 console = Console()
 err_console = Console(stderr=True)
@@ -702,6 +714,218 @@ def reject(
         console.print(f"#{pending_id} rejected: {escape(record.header)}")
     if failed:
         raise typer.Exit(code=1)
+
+
+def _free_name(wanted: str, parent: str, taken: set[str]) -> str:
+    """``wanted``, or ``parent-wanted`` / ``wanted-2`` if the name is in use."""
+    for candidate in (wanted, f"{parent}-{wanted}"):
+        if candidate.casefold() not in taken:
+            return candidate
+    number = 2
+    while f"{wanted}-{number}".casefold() in taken:
+        number += 1
+    return f"{wanted}-{number}"
+
+
+@app.command()
+def init(
+    root: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--root",
+            "-r",
+            help="Folder to search for repositories (repeatable). Default: the "
+            "usual code folders under your home, such as ~/Projects or ~/dev.",
+        ),
+    ] = None,
+    depth: Annotated[
+        int, typer.Option("--depth", min=1, max=8, help="How deep to search.")
+    ] = DEFAULT_DEPTH,
+    yes: Annotated[
+        bool, typer.Option("--yes", "-y", help="Register everything found.")
+    ] = False,
+    config: ConfigOption = None,
+    state_dir: StateDirOption = None,
+) -> None:
+    """Find your repositories and register them (first-time setup).
+
+    Read-only until you confirm: nothing in any repository is changed, and an
+    existing configuration is only added to, never overwritten.
+    """
+    manager = _manager(config)
+    try:
+        current = manager.load()
+    except ConfigError as exc:
+        _fail(str(exc))
+    roots = list(root) if root else default_roots()
+    if not roots:
+        _fail(
+            "no usual code folder found under your home; "
+            "say where to look with --root PATH"
+        )
+    try:
+        found = discover(roots, depth=depth)
+    except (OSError, GitError) as exc:
+        _fail(str(exc))
+    known = {project.path for project in current.projects}
+    fresh = [item for item in found if item.path not in known]
+    where = ", ".join(escape(str(r)) for r in roots)
+    if not fresh:
+        console.print(
+            f"No new repositories found under {where} "
+            f"({len(found) - len(fresh)} already registered)."
+        )
+        return
+
+    table = Table(title=f"Repositories found under {where}")
+    table.add_column("#", justify="right")
+    table.add_column("Name", style="bold")
+    table.add_column("Branch")
+    table.add_column("Remote", overflow="fold")
+    table.add_column("Note")
+    for number, item in enumerate(fresh, start=1):
+        protected = item.branch in current.protected_branches
+        notes = []
+        if protected:
+            notes.append("protected branch: not committed")
+        if item.remote is None:
+            notes.append("no remote")
+        table.add_row(
+            str(number),
+            escape(item.name),
+            escape(item.branch or "(detached)"),
+            escape(item.remote or "—"),
+            "; ".join(notes) or "—",
+        )
+    console.print(table)
+
+    if yes:
+        chosen = list(range(len(fresh)))
+    else:
+        while True:
+            answer = typer.prompt(
+                "Register which ones? (all, none, or e.g. 1,3,5-7)", default="all"
+            )
+            try:
+                chosen = parse_selection(answer, len(fresh))
+                break
+            except ValueError as exc:
+                err_console.print(f"[red]{escape(str(exc))}[/red]")
+    if not chosen:
+        console.print("Nothing registered.")
+        return
+
+    taken = {project.name.casefold() for project in current.projects}
+    added = 0
+    for index in chosen:
+        item = fresh[index]
+        name = _free_name(item.name, item.path.parent.name, taken)
+        try:
+            manager.add(item.path, name=name)
+        except (ConfigError, GitError) as exc:
+            err_console.print(
+                f"[red]Skipped {escape(item.name)}:[/red] {escape(str(exc))}"
+            )
+            continue
+        taken.add(name.casefold())
+        added += 1
+    console.print(
+        f"Registered [bold]{added}[/bold] repositor{'y' if added == 1 else 'ies'} in "
+        f"{escape(str(manager.config_path))}."
+    )
+    console.print(
+        "Safe defaults: nothing is pushed (auto_push off) and main/master are never "
+        "committed.\nNext: [bold]gitpilot check[/bold], then "
+        "[bold]gitpilot service install[/bold] (or [bold]gitpilot start[/bold])."
+    )
+    _restart_note(state_dir)
+
+
+def _unit_error(exc: systemd.SystemdError) -> NoReturn:
+    _fail(str(exc))
+
+
+@service_app.command("install")
+def service_install(
+    config: ConfigOption = None,
+    state_dir: StateDirOption = None,
+    start: Annotated[
+        bool, typer.Option("--start/--no-start", help="Start it now.")
+    ] = True,
+    force: Annotated[
+        bool, typer.Option("--force", help="Replace a different existing unit.")
+    ] = False,
+) -> None:
+    """Install and enable GitPilot as a systemd user service."""
+    manager = _manager(config)
+    try:
+        loaded = manager.load()
+    except ConfigError as exc:
+        _fail(str(exc))
+    if not manager.config_path.is_file() or not any(p.enabled for p in loaded.projects):
+        _fail(
+            f"{manager.config_path} watches no project yet; "
+            "run `gitpilot init` (or `gitpilot add <path>`) first"
+        )
+    state = _state(state_dir)
+    try:
+        before = systemd.unit_status()
+        pid = _running_pid(state)
+        if start and pid is not None and before.active != "active":
+            _fail(
+                "GitPilot is already running in the foreground"
+                + (f" (pid {pid})" if pid else "")
+                + "; stop it with `gitpilot stop` first, or use --no-start"
+            )
+        unit = systemd.render_unit(
+            systemd.find_executable(),
+            manager.config_path,
+            state_dir=_state(state_dir) if state_dir is not None else None,
+            ssh_auth_sock=systemd.ssh_socket(),
+        )
+        path = systemd.install(unit, start=start, force=force)
+    except systemd.SystemdError as exc:
+        _unit_error(exc)
+    console.print(f"Installed [bold]{escape(str(path))}[/bold].")
+    console.print(
+        "Running now. Follow it with `gitpilot status`."
+        if start
+        else "Enabled; it starts at your next login, or run "
+        "`systemctl --user start gitpilot`."
+    )
+    console.print(
+        "It runs while you are logged in. To keep it running after logout, run "
+        "`loginctl enable-linger $USER` yourself; GitPilot never does that."
+    )
+
+
+@service_app.command("uninstall")
+def service_uninstall() -> None:
+    """Stop, disable and remove the systemd user service."""
+    try:
+        removed = systemd.uninstall()
+    except systemd.SystemdError as exc:
+        _unit_error(exc)
+    if removed:
+        console.print("Service stopped, disabled and removed.")
+    else:
+        console.print("The service is not installed.")
+
+
+@service_app.command("status")
+def service_status() -> None:
+    """Show whether the systemd user service is installed and running."""
+    try:
+        info = systemd.unit_status()
+    except systemd.SystemdError as exc:
+        _unit_error(exc)
+    if not info.installed:
+        console.print("Not installed. Use `gitpilot service install`.")
+        return
+    console.print(
+        f"Unit: {escape(str(info.path))}\n"
+        f"Enabled: {info.enabled}\nActive: {info.active}"
+    )
 
 
 @app.command()

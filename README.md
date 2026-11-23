@@ -296,6 +296,7 @@ needs it also accepts `--state-dir`.
 | --- | --- |
 | `gitpilot version` | Print the version. |
 | `gitpilot projects` | List registered projects and whether each path is a valid repository. |
+| `gitpilot init [--root PATH]... [--depth N] [--yes]` | First-time setup: find repositories under your code folders and register the ones you choose. |
 | `gitpilot add <path> [--name N]` | Register the repository that contains `<path>`. |
 | `gitpilot remove <name>` | Unregister a project. The repository is never touched. |
 | `gitpilot enable <name>` | Turn monitoring of a project on. |
@@ -310,6 +311,9 @@ needs it also accepts `--state-dir`.
 | `gitpilot pending [-p NAME] [--files]` | Commits prepared and held for your approval (see [Approving commits](#approving-commits)). |
 | `gitpilot approve <id>... \| --all [-p NAME]` | Commit what was prepared, if the files are still exactly as proposed. |
 | `gitpilot reject <id>... \| --all [-p NAME]` | Discard prepared commits. Your files are not touched. |
+| `gitpilot service install [--no-start] [--force]` | Install and enable GitPilot as a systemd user service (see [below](#running-as-a-systemd-user-service)). |
+| `gitpilot service uninstall` | Stop, disable and remove that service. |
+| `gitpilot service status` | Whether the service is installed, enabled and running. |
 | `gitpilot logs [-p NAME] [--kind commit\|push] [-n N] [--raw]` | Recent cycle events; `--raw` tails the JSON log file. |
 
 `start` runs in the foreground on purpose. To keep it running in the background
@@ -339,9 +343,27 @@ Try it on a throwaway repository first.
 
 ## Running as a systemd user service
 
-GitPilot ships a unit template, [`deploy/systemd/gitpilot.service`](deploy/systemd/gitpilot.service).
-**Nothing installs it automatically**, and it does not change any system-wide
-setting. To use it, copy it to your own user unit directory:
+The easy way, after `gitpilot init`:
+
+```bash
+gitpilot service install     # writes ~/.config/systemd/user/gitpilot.service, enables and starts it
+gitpilot service status
+gitpilot service uninstall   # stops, disables and removes it
+```
+
+`install` uses the `gitpilot` executable of the environment you run it from and
+the configuration file in use, both as absolute paths, so run it with your
+virtualenv active. It writes only that one file under your own config directory
+(`$XDG_CONFIG_HOME/systemd/user`) and calls only `systemctl --user`. It refuses
+to replace a different unit unless you add `--force`, and refuses to start while
+a foreground `gitpilot start` is running (stop it first or use `--no-start`).
+If it finds your desktop's SSH agent socket it adds `SSH_AUTH_SOCK` to the unit.
+It never changes anything system-wide. After you change the configuration, use
+`gitpilot reload`; after upgrading GitPilot, run `gitpilot service install
+--force` only if the executable path changed.
+
+To manage the unit by hand instead, GitPilot ships a template,
+[`deploy/systemd/gitpilot.service`](deploy/systemd/gitpilot.service):
 
 ```bash
 mkdir -p ~/.config/systemd/user
@@ -353,7 +375,7 @@ systemctl --user enable --now gitpilot.service
 systemctl --user status gitpilot.service
 ```
 
-To stop and remove it:
+To stop and remove it by hand:
 
 ```bash
 systemctl --user disable --now gitpilot.service
@@ -371,7 +393,8 @@ Notes:
 - Pushing over SSH needs a key GitPilot can use without a prompt. GitPilot never
   asks for passwords and never changes your authentication setup. Either use a
   key without a passphrase for that remote, or uncomment the `SSH_AUTH_SOCK`
-  line in the unit that matches your desktop's SSH agent.
+  line in the unit that matches your desktop's SSH agent (`service install`
+  already does this when it finds the socket).
 - On stop, systemd sends SIGTERM and waits up to 60 seconds before escalating, so
   a commit in progress can finish.
 
