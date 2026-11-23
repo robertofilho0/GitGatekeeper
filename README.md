@@ -34,6 +34,7 @@ Tests enforce this (see [Tests](#tests)).
 - [Tests](#tests)
 - [Known limitations](#known-limitations)
 - [Roadmap](#roadmap)
+- [Releasing](#releasing)
 - [Contributing](#contributing)
 - [License](#license)
 
@@ -550,6 +551,24 @@ read-only) may talk to a remote.
 - More languages in the code-context analysis (Java, C#, Ruby, Kotlin...).
 - Retry policy for failed pushes.
 - Desktop notifications.
+
+## Releasing
+
+Every push and pull request runs `ruff`, the format check and the tests on
+Python 3.12 and 3.13, builds the package, checks it with `twine check --strict`
+and installs the wheel in a clean environment (`.github/workflows/ci.yml`).
+Pushing a tag such as `v0.1.0` builds and checks the package again and keeps the
+files as a workflow artifact (`release.yml`). **No workflow publishes anything
+and none has access to a secret.** To publish a release yourself:
+
+```bash
+# 1. set `version` in pyproject.toml, commit, then tag it
+git tag v0.1.0 && git push origin v0.1.0
+# 2. build and check locally (needs `pip install -e ".[release]"`)
+rm -rf dist && python -m build && twine check --strict dist/*
+# 3. upload (a PyPI API token for this project, or Trusted Publishing)
+twine upload dist/*
+```
 
 ## Contributing
 

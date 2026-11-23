@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=75"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,15 +7,17 @@ name = "gitgatekeeper"
 version = "0.1.0"
 description = "Local-first Git automation agent: watches repos and writes safe, specific commits"
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 keywords = ["git", "automation", "commit", "conventional-commits", "local-first"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Software Development :: Version Control :: Git",
 ]
 requires-python = ">=3.12"
@@ -33,10 +35,15 @@ dev = [
     "pytest-cov>=6.0",
     "ruff>=0.11"
 ]
+release = [
+    "build>=1.2",
+    "twine>=6.1"
+]
 
 [project.urls]
 Homepage = "https://github.com/robertofilho0/GitGatekeeper"
 Issues = "https://github.com/robertofilho0/GitGatekeeper/issues"
+Changelog = "https://github.com/robertofilho0/GitGatekeeper/releases"
 
 [project.scripts]
 gitgatekeeper = "gitgatekeeper.cli.main:app"
