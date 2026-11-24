@@ -291,6 +291,29 @@ State (database, logs, locks, pid file) lives in `$GITGATEKEEPER_STATE_DIR`, els
 `$XDG_STATE_HOME/gitgatekeeper`, else `~/.local/state/gitgatekeeper`. Every command that
 needs it also accepts `--state-dir`.
 
+### Taking a commit back
+
+```bash
+gitgatekeeper undo my-project        # shows the commit and asks first
+```
+
+`undo` removes the last commit GitGatekeeper made in that project from the
+branch and leaves **every file exactly as it is**: the changes simply go back to
+being unstaged. Under the hood it is `git reset --mixed <parent>`, never
+`--hard`. It refuses, and says why, when:
+
+- the commit was already pushed (GitGatekeeper never rewrites published history;
+  it points you to `git revert` instead);
+- it is no longer the latest commit of the branch;
+- you have staged changes of your own, which the reset would drop;
+- a merge, rebase, cherry-pick or similar is in progress, or Git is busy;
+- GitGatekeeper is in the middle of a cycle on that repository (try again).
+
+The same set of changes is **not committed again automatically**; once you edit
+the files, the new version is committed after the usual inactivity. The undone
+commit stays in Git's reflog, and `undo` prints the command that puts it back
+(`git reset <oid>`). `gitgatekeeper history` shows it as undone.
+
 ## Command line
 
 | Command | What it does |
@@ -316,6 +339,7 @@ needs it also accepts `--state-dir`.
 | `gitgatekeeper service install [--no-start] [--force]` | Install and enable GitGatekeeper as a systemd user service (see [below](#running-as-a-systemd-user-service)). |
 | `gitgatekeeper service uninstall` | Stop, disable and remove that service. |
 | `gitgatekeeper service status` | Whether the service is installed, enabled and running. |
+| `gitgatekeeper undo <project> [--yes]` | Take back the last commit GitGatekeeper made in a project; your files are left exactly as they are. Refused if it was pushed (see [Taking a commit back](#taking-a-commit-back)). |
 | `gitgatekeeper logs [-p NAME] [--kind commit\|push] [-n N] [--raw]` | Recent cycle events; `--raw` tails the JSON log file. |
 
 `start` runs in the foreground on purpose. To keep it running in the background
@@ -554,20 +578,21 @@ read-only) may talk to a remote.
 
 ## Releasing
 
+GitGatekeeper is distributed from GitHub; it is not published on PyPI.
+
 Every push and pull request runs `ruff`, the format check and the tests on
 Python 3.12 and 3.13, builds the package, checks it with `twine check --strict`
 and installs the wheel in a clean environment (`.github/workflows/ci.yml`).
 Pushing a tag such as `v0.1.0` builds and checks the package again and keeps the
 files as a workflow artifact (`release.yml`). **No workflow publishes anything
-and none has access to a secret.** To publish a release yourself:
+and none has access to a secret.** To make a release:
 
 ```bash
 # 1. set `version` in pyproject.toml, commit, then tag it
 git tag v0.1.0 && git push origin v0.1.0
-# 2. build and check locally (needs `pip install -e ".[release]"`)
-rm -rf dist && python -m build && twine check --strict dist/*
-# 3. upload (a PyPI API token for this project, or Trusted Publishing)
-twine upload dist/*
+# 2. optionally attach the built files to a GitHub release
+pip install -e ".[release]" && python -m build && twine check --strict dist/*
+gh release create v0.1.0 dist/* --generate-notes
 ```
 
 ## Contributing

@@ -287,7 +287,7 @@ class HistoryStore:
         with self._db.connection() as connection:
             rows = connection.execute(
                 "SELECT * FROM commits WHERE repo = ? AND pushed_at IS NULL "
-                "ORDER BY id DESC",
+                "AND undone_at IS NULL ORDER BY id DESC",
                 (str(repo),),
             )
             return [_commit(row) for row in rows]
@@ -346,8 +346,24 @@ class HistoryStore:
         return row is not None
 
     def last_commit(self, project: str) -> CommitRecord | None:
-        found = self.recent_commits(project, 1)
-        return found[0] if found else None
+        """The newest commit of ``project`` that was not taken back."""
+        with self._db.connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM commits WHERE project = ? AND undone_at IS NULL "
+                "ORDER BY id DESC LIMIT 1",
+                (project,),
+            ).fetchone()
+        return _commit(row) if row else None
+
+    def mark_undone(self, commit_id: int) -> bool:
+        """Remember that a commit was taken back. The row is kept on purpose: its
+        fingerprint stops the same change set from being committed again."""
+        with self._db.transaction() as connection:
+            cursor = connection.execute(
+                "UPDATE commits SET undone_at = ? WHERE id = ? AND undone_at IS NULL",
+                (_stamp(self._clock), commit_id),
+            )
+            return cursor.rowcount == 1
 
     def last_event(self, project: str, kind: str | None = None) -> EventRecord | None:
         found = self.recent_events(project, kind=kind, limit=1)
@@ -382,6 +398,7 @@ def _commit(row: sqlite3.Row) -> CommitRecord:
         pushed_at=row["pushed_at"],
         push_remote=row["push_remote"],
         push_ref=row["push_ref"],
+        undone_at=row["undone_at"],
     )
 
 

@@ -40,6 +40,7 @@ from gitgatekeeper.core.service import (
     history_path,
     read_status,
 )
+from gitgatekeeper.core.undo import UndoError, undo_commit
 from gitgatekeeper.git import GitError, analyze_repository
 from gitgatekeeper.intelligence.profile import detect_profile
 from gitgatekeeper.logging_setup import configure_logging, log_file_path, read_log_tail
@@ -588,6 +589,8 @@ def history(
         message = escape(item.header)
         if files:
             message += "\n" + "\n".join(f"  {escape(f)}" for f in item.files)
+        if item.undone:
+            message = f"[dim strike]{message}[/dim strike] [yellow](undone)[/yellow]"
         table.add_row(
             item.created_at[:19].replace("T", " "),
             escape(item.project),
@@ -960,6 +963,69 @@ def service_status() -> None:
     console.print(
         f"Unit: {escape(str(info.path))}\n"
         f"Enabled: {info.enabled}\nActive: {info.active}"
+    )
+
+
+@app.command()
+def undo(
+    project: Annotated[str, typer.Argument(help="Project whose last commit to undo.")],
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Do not ask.")] = False,
+    config: ConfigOption = None,
+    state_dir: StateDirOption = None,
+) -> None:
+    """Take back the last commit GitGatekeeper made in a project.
+
+    Your files are left exactly as they are; only the commit goes away. It is
+    refused if the commit was pushed, is not the latest one, or you have staged
+    changes. The same set of changes is not committed again automatically.
+    """
+    try:
+        name = _manager(config).get(project).name
+    except ConfigError as exc:
+        _fail(str(exc))
+    state = _state(state_dir)
+    store = _open_store(state)
+    record = store.last_commit(name) if store else None
+    if store is None or record is None:
+        _fail(f"GitGatekeeper has no commit to undo in {name!r}")
+    if record.pushed:
+        _fail(
+            f"{record.oid[:8]} was already pushed; GitGatekeeper never rewrites "
+            f"published history. Use `git revert {record.oid[:8]}` instead"
+        )
+    shown = record.files[:8]
+    console.print(
+        f"[bold]{escape(record.header)}[/bold]\n"
+        f"{record.oid[:8]} on {escape(record.branch or '(detached)')}, "
+        f"{record.created_at[:19].replace('T', ' ')} UTC, {len(record.files)} file(s)"
+    )
+    for path in shown:
+        console.print(f"  {escape(path)}")
+    if len(record.files) > len(shown):
+        console.print(f"  ... and {len(record.files) - len(shown)} more")
+    if not yes and not typer.confirm(
+        "Undo this commit? Your files stay exactly as they are", default=False
+    ):
+        console.print("Nothing changed.")
+        return
+    try:
+        result = undo_commit(Path(record.repo), record.oid, lock_dir=state / "locks")
+    except UndoError as exc:
+        _fail(str(exc))
+    store.mark_undone(record.id)
+    store.add_event(
+        project=name,
+        kind="commit",
+        outcome="undone",
+        detail=record.header,
+        commit_oid=record.oid,
+    )
+    console.print(
+        f"Undone: {escape(record.header)}. The changes are back in your working "
+        "tree, not staged.\n"
+        "GitGatekeeper will not commit this exact set of changes again; once you "
+        "edit them it commits the new version after the usual inactivity.\n"
+        f"To put the commit back: git reset {result.oid[:8]}"
     )
 
 

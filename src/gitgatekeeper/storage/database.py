@@ -18,7 +18,7 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 BUSY_TIMEOUT_SECONDS = 5.0
 
 _MIGRATIONS: dict[int, tuple[str, ...]] = {
@@ -87,6 +87,10 @@ _MIGRATIONS: dict[int, tuple[str, ...]] = {
         )
         """,
         "CREATE INDEX pending_status ON pending (status, id)",
+    ),
+    3: (
+        # A commit the user took back with `gitgatekeeper undo`.
+        "ALTER TABLE commits ADD COLUMN undone_at TEXT",
     ),
 }
 

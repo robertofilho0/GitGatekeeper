@@ -23,6 +23,7 @@ class CommitRecord:
     pushed_at: str | None = None
     push_remote: str | None = None
     push_ref: str | None = None
+    undone_at: str | None = None
 
     @property
     def header(self) -> str:
@@ -32,6 +33,10 @@ class CommitRecord:
     @property
     def pushed(self) -> bool:
         return self.pushed_at is not None
+
+    @property
+    def undone(self) -> bool:
+        return self.undone_at is not None
 
 
 @dataclass(frozen=True, slots=True)
