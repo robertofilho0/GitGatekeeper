@@ -570,10 +570,10 @@ read-only) may talk to a remote.
 
 ## Roadmap
 
-- Split one cycle into several commits by module (tests, docs, each module).
 - A command to preview what the next commit of a project would contain.
 - More languages in the code-context analysis (Java, C#, Ruby, Kotlin...).
-- Retry policy for failed pushes.
+- Tests and fixes for worktrees, submodules, Git LFS and very large repositories.
+- macOS and Windows support.
 - Desktop notifications.
 
 ## Releasing
@@ -595,17 +595,29 @@ pip install -e ".[release]" && python -m build && twine check --strict dist/*
 gh release create v0.1.0 dist/* --generate-notes
 ```
 
+## Similar projects
+
+Other tools also commit automatically. These descriptions are the projects' own
+one-line summaries as listed when this was written; read their pages for the
+current picture.
+
+- `gitpilot-ai`: "Local AI-powered Git auto-committer daemon".
+- `smart-autocommit`: "deterministic gates decide what may enter history; the LLM
+  only writes messages and researches unknown paths, and never blocks a commit".
+- `git-worklog`: generates worklogs, reports and changelogs from Git history.
+
+GitGatekeeper's emphasis is different: the messages come from rules rather than a
+language model, everything stays on your machine, and the safety model is the
+point (protected branches, secret scan, an approval queue, `undo`, and nothing
+destructive).
+
 ## Contributing
 
-1. Fork and create a branch.
-2. Set up the environment as in [Installation](#installation).
-3. Add tests with your change. Anything that touches Git must be tested on a
-   temporary repository.
-4. Run `ruff check .`, `ruff format --check .` and `pytest -q`; all must pass.
-5. Use Conventional Commit messages and open a pull request.
-
-Changes that weaken a rule in the [Security model](#security-model) will not be
-accepted without a very good reason and a test proving the new behaviour is safe.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the setup, the checks every change
+must pass and the rules that do not bend, [SECURITY.md](SECURITY.md) to report a
+vulnerability privately, and the [Code of Conduct](CODE_OF_CONDUCT.md). Changes
+that weaken a rule in the [Security model](#security-model) will not be accepted
+without a very good reason and a test proving the new behaviour is safe.
 
 ## License
 

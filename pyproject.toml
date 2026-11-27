@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Local-first Git automation agent: watches repos and writes safe, specific commits"
 readme = "README.md"
 license = "MIT"
+authors = [{ name = "robertofilho0" }]
 license-files = ["LICENSE"]
 keywords = ["git", "automation", "commit", "conventional-commits", "local-first"]
 classifiers = [

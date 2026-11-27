@@ -1,0 +1,41 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not paste secrets, tokens or private repository names.
+        For security problems use the private report link on the issue chooser.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The smallest sequence that shows it.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: GitGatekeeper version
+      description: Output of `gitgatekeeper version`
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Git version, Python version and operating system
+      placeholder: git 2.43, Python 3.12, Ubuntu 24.04
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output of `gitgatekeeper logs` or `gitgatekeeper check`
+      render: text
