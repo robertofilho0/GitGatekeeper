@@ -6,7 +6,7 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
-## [0.1.1] - not yet released
+## [0.1.1] - 2026-12-01
 
 First version published on PyPI (`pipx install gitgatekeeper`).
 

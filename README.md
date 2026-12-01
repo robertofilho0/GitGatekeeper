@@ -9,7 +9,7 @@ It is built to be boring and safe: it never rewrites history, never forces
 anything, never touches what you staged yourself, and when it is not sure what
 belongs in a commit, it does nothing and writes down why.
 
-> Status: alpha (`0.1.0`). Linux only (developed and tested on Ubuntu 24.04).
+> Status: alpha. Linux only (developed and tested on Ubuntu 24.04).
 
 **Local-first and open source.** GitGatekeeper makes no network requests of its own,
 has no telemetry, and uses no external API or hosted AI model. Your code and
