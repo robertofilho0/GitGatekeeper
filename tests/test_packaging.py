@@ -93,25 +93,72 @@ def test_ci_checks_and_installs_the_built_package() -> None:
         assert command in text
 
 
-def test_workflows_have_least_privilege_and_never_publish() -> None:
+def _workflow(name: str) -> dict:
+    return yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
+
+
+def test_workflows_default_to_read_only_and_hold_no_secret() -> None:
     for path in WORKFLOWS.glob("*.yml"):
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        assert data["permissions"] == {"contents": "read"}, path.name
+        assert _workflow(path.name)["permissions"] == {"contents": "read"}, path.name
         text = path.read_text(encoding="utf-8")
-        assert "twine upload" not in text
-        assert "pypi-publish" not in text
-        assert "id-token" not in text
-        assert "secrets." not in text
+        assert "secrets." not in text, path.name
+        assert "twine upload" not in text, path.name
+        assert "password:" not in text, path.name
 
 
-def test_release_workflow_runs_on_version_tags_only() -> None:
-    data = yaml.safe_load((WORKFLOWS / "release.yml").read_text(encoding="utf-8"))
-    triggers = data.get("on", data.get(True))
+def test_only_the_release_workflow_can_publish() -> None:
+    ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+    assert "pypi-publish" not in ci and "id-token" not in ci
+    jobs = _workflow("release.yml")["jobs"]
+    allowed = {
+        name for name, job in jobs.items() if "id-token" in job.get("permissions", {})
+    }
+    assert allowed == {"publish-testpypi", "publish-pypi"}
+    for name in allowed:
+        assert jobs[name]["permissions"] == {"id-token": "write"}
+        assert jobs[name]["needs"] == "build"
+        assert "environment" in jobs[name]
+    assert "permissions" not in jobs["build"]
+
+
+def test_pypi_upload_needs_a_pushed_tag_and_testpypi_a_manual_run() -> None:
+    jobs = _workflow("release.yml")["jobs"]
+    pypi, test = jobs["publish-pypi"], jobs["publish-testpypi"]
+    assert pypi["environment"] == "pypi"
+    assert "github.event_name == 'push'" in pypi["if"]
+    assert "refs/tags/v" in pypi["if"]
+    assert test["environment"] == "testpypi"
+    assert test["if"] == "github.event_name == 'workflow_dispatch'"
+    (upload,) = [s for s in test["steps"] if "pypi-publish" in s.get("uses", "")]
+    assert upload["with"]["repository-url"] == "https://test.pypi.org/legacy/"
+    (real,) = [s for s in pypi["steps"] if "pypi-publish" in s.get("uses", "")]
+    assert "repository-url" not in real.get("with", {})
+
+
+def test_release_workflow_runs_on_version_tags_and_manual_runs_only() -> None:
+    triggers = _workflow("release.yml")
+    triggers = triggers.get("on", triggers.get(True))
+    assert set(triggers) == {"push", "workflow_dispatch"}
     assert triggers["push"]["tags"] == ["v*"]
     assert "branches" not in triggers["push"]
+
+
+def test_the_release_build_checks_the_tag_against_the_version() -> None:
+    steps = _workflow("release.yml")["jobs"]["build"]["steps"]
+    check = [s for s in steps if "match" in s.get("name", "")]
+    assert check and "GITHUB_REF_NAME" in check[0]["run"]
 
 
 def test_manifest_ships_what_the_sdist_needs() -> None:
     manifest = (ROOT / "MANIFEST.in").read_text(encoding="utf-8")
     for needle in ("LICENSE", "README.md", "config", "deploy", "tests"):
         assert needle in manifest
+
+
+def test_readme_links_work_away_from_the_repository() -> None:
+    """PyPI renders the README on its own page: only anchors and full URLs work."""
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert not re.findall(r"\]\((?!https?:|mailto:|#)[^)\s]+\)", text)
+    base = "https://github.com/robertofilho0/GitGatekeeper/(?:blob|tree)/main/"
+    for target in re.findall(rf"\]\({base}([^)\s#]+)", text):
+        assert (ROOT / target).exists(), target

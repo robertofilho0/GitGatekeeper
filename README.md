@@ -16,7 +16,7 @@ has no telemetry, and uses no external API or hosted AI model. Your code and
 diffs never leave your machine. The only traffic is the `git push` you opt into
 and the read-only `git ls-remote` that `gitgatekeeper check` runs against your own
 remotes (skip it with `--offline`), both done by Git itself. Commit messages are written by transparent, deterministic
-rules you can read in [`src/gitgatekeeper/intelligence/`](src/gitgatekeeper/intelligence/).
+rules you can read in [`src/gitgatekeeper/intelligence/`](https://github.com/robertofilho0/GitGatekeeper/tree/main/src/gitgatekeeper/intelligence).
 Tests enforce this (see [Tests](#tests)).
 
 ## Contents
@@ -103,6 +103,15 @@ Design choices worth knowing:
 
 Requirements: Linux, Python 3.12+, Git.
 
+To use it, install it from PyPI (`pipx` keeps it in its own environment):
+
+```bash
+pipx install gitgatekeeper
+gitgatekeeper --help
+```
+
+To work on it, clone the repository:
+
 ```bash
 git clone git@github.com:robertofilho0/GitGatekeeper.git
 cd GitGatekeeper
@@ -127,7 +136,7 @@ running `gitgatekeeper` from inside a checkout does not hide your real config. A
 local file that cannot be parsed is still used, so its error is shown.
 `gitgatekeeper start` prints the file in use on its `Config:` line.
 
-See [`config/projects.example.yaml`](config/projects.example.yaml):
+See [`config/projects.example.yaml`](https://github.com/robertofilho0/GitGatekeeper/blob/main/config/projects.example.yaml):
 
 ```yaml
 inactivity_minutes: 10   # global default
@@ -389,7 +398,7 @@ It never changes anything system-wide. After you change the configuration, use
 --force` only if the executable path changed.
 
 To manage the unit by hand instead, GitGatekeeper ships a template,
-[`deploy/systemd/gitgatekeeper.service`](deploy/systemd/gitgatekeeper.service):
+[`deploy/systemd/gitgatekeeper.service`](https://github.com/robertofilho0/GitGatekeeper/blob/main/deploy/systemd/gitgatekeeper.service):
 
 ```bash
 mkdir -p ~/.config/systemd/user
@@ -578,22 +587,25 @@ read-only) may talk to a remote.
 
 ## Releasing
 
-GitGatekeeper is distributed from GitHub; it is not published on PyPI.
-
 Every push and pull request runs `ruff`, the format check and the tests on
 Python 3.12 and 3.13, builds the package, checks it with `twine check --strict`
 and installs the wheel in a clean environment (`.github/workflows/ci.yml`).
-Pushing a tag such as `v0.1.0` builds and checks the package again and keeps the
-files as a workflow artifact (`release.yml`). **No workflow publishes anything
-and none has access to a secret.** To make a release:
+
+Releases are published to [PyPI](https://pypi.org/project/gitgatekeeper/) by
+`.github/workflows/release.yml` using Trusted Publishing: there is no API token
+or secret in the repository. Pushing a tag builds and checks the package, then
+waits for the maintainer's approval before uploading it.
 
 ```bash
-# 1. set `version` in pyproject.toml, commit, then tag it
-git tag v0.1.0 && git push origin v0.1.0
-# 2. optionally attach the built files to a GitHub release
-pip install -e ".[release]" && python -m build && twine check --strict dist/*
-gh release create v0.1.0 dist/* --generate-notes
+# 1. set `version` in pyproject.toml, update CHANGELOG.md, commit and push
+# 2. tag it; the tag must match the version, or the workflow stops
+git tag -a v0.1.1 -m "v0.1.1" && git push origin v0.1.1
+# 3. approve the upload under Actions, then create the GitHub release
+gh release create v0.1.1 --title "v0.1.1" --notes-file CHANGELOG.md
 ```
+
+A manual run of the workflow (Actions > Release > Run workflow) uploads the same
+files to TestPyPI instead, to rehearse a release.
 
 ## Similar projects
 
@@ -613,12 +625,12 @@ destructive).
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the setup, the checks every change
-must pass and the rules that do not bend, [SECURITY.md](SECURITY.md) to report a
-vulnerability privately, and the [Code of Conduct](CODE_OF_CONDUCT.md). Changes
+See [CONTRIBUTING.md](https://github.com/robertofilho0/GitGatekeeper/blob/main/CONTRIBUTING.md) for the setup, the checks every change
+must pass and the rules that do not bend, [SECURITY.md](https://github.com/robertofilho0/GitGatekeeper/blob/main/SECURITY.md) to report a
+vulnerability privately, and the [Code of Conduct](https://github.com/robertofilho0/GitGatekeeper/blob/main/CODE_OF_CONDUCT.md). Changes
 that weaken a rule in the [Security model](#security-model) will not be accepted
 without a very good reason and a test proving the new behaviour is safe.
 
 ## License
 
-[MIT](LICENSE).
+[MIT](https://github.com/robertofilho0/GitGatekeeper/blob/main/LICENSE).

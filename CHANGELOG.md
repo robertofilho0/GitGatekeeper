@@ -6,7 +6,21 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
-## [0.1.0] - not yet released
+## [0.1.1] - not yet released
+
+First version published on PyPI (`pipx install gitgatekeeper`).
+
+### Changed
+
+- Releases are uploaded to PyPI by a workflow that uses Trusted Publishing, with
+  no token or secret, after the maintainer approves it.
+- The README links to files with absolute addresses, so they work on PyPI too.
+
+### Fixed
+
+- A timing-dependent test could fail on a slow machine.
+
+## [0.1.0] - 2026-12-01
 
 First public version. Formerly developed under the name GitPilot.
 

@@ -83,7 +83,7 @@ def test_contributing_states_the_rules_and_the_checks() -> None:
 def test_readme_points_to_the_community_files() -> None:
     text = read("README.md")
     for target in ("CONTRIBUTING.md", "SECURITY.md", "CODE_OF_CONDUCT.md"):
-        assert f"]({target})" in text
+        assert f"/blob/main/{target})" in text
 
 
 def test_issue_forms_are_valid_and_collect_what_a_maintainer_needs() -> None:

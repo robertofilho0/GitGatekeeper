@@ -1,8 +1,12 @@
-name: Release build
+name: Release
 
-# Builds and checks the package when a version tag is pushed, and keeps the
-# files as a workflow artifact. It does NOT publish anything: uploading to PyPI
-# is a deliberate, manual step (see "Releasing" in the README).
+# A version tag (v*) builds and checks the package, then waits for your approval
+# in the "pypi" environment before uploading it to PyPI. A manual run
+# (workflow_dispatch) rehearses the same upload on TestPyPI.
+#
+# Publishing uses PyPI Trusted Publishing (OpenID Connect): there is no API token
+# and no secret anywhere. Each upload job gets a short-lived credential from
+# PyPI, and only the two jobs below are allowed to ask for it.
 on:
   push:
     tags: ["v*"]
@@ -33,3 +37,36 @@ jobs:
         with:
           name: dist
           path: dist/
+
+  publish-testpypi:
+    # Manual rehearsal only: never runs for a tag.
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: testpypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  publish-pypi:
+    # Only for a pushed version tag. The "pypi" environment holds the job until
+    # a required reviewer approves it.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
