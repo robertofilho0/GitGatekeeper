@@ -1,0 +1,3 @@
+# Fake values used by the secret scanner's own tests.
+5a5348fdf20131c10af1ffb18e0cf8ca84994661:tests/test_secrets.py:generic-api-key:36
+5a5348fdf20131c10af1ffb18e0cf8ca84994661:tests/test_secrets.py:generic-api-key:37
