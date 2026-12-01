@@ -136,14 +136,19 @@ def test_gitignore_is_respected(collector: Collector, repo: Path) -> None:
     assert collector.paths("alpha") == {"src/real.py"}
 
 
-def test_events_are_coalesced(
-    running: RepositoryMonitor, collector: Collector, repo: Path
-) -> None:
-    target = repo / "src" / "existing.py"
-    for i in range(30):
-        target.write_text(f"print({i})\n")
-    assert wait_until(lambda: collector.paths("alpha") == {"src/existing.py"})
-    time.sleep(2 * DEBOUNCE)
+def test_events_are_coalesced(collector: Collector, repo: Path) -> None:
+    # A debounce far longer than the write loop, so a slow machine cannot
+    # split the burst into two batches.
+    debounce = 1.5
+    monitor = RepositoryMonitor(
+        [MonitoredProject("alpha", repo)], collector, debounce=debounce, max_wait=30.0
+    )
+    with monitor:
+        target = repo / "src" / "existing.py"
+        for i in range(30):
+            target.write_text(f"print({i})\n")
+        assert wait_until(lambda: collector.paths("alpha") == {"src/existing.py"})
+        time.sleep(2 * debounce)
     total = sum(len(a.changes) for a in collector.activities)
     assert total == 1
 
